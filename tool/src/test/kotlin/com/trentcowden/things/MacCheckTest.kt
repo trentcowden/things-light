@@ -38,6 +38,11 @@ import kotlin.test.fail
  * completing or deleting them at the end, even if a step fails.
  */
 class MacCheckTest {
+    private companion object {
+        /** Time between changes sent. */
+        const val PACE_MS = 1_000L
+    }
+
     private val email = System.getenv("THINGS_CLOUD_EMAIL")?.takeIf { it.isNotBlank() }
     private val password = System.getenv("THINGS_CLOUD_PASSWORD")?.takeIf { it.isNotBlank() }
 
@@ -118,8 +123,15 @@ class MacCheckTest {
         val cloud = ThingsCloud(CloudClient(), FileHistoryStore(tempDir()), { account }, { account = account.copy(historyKey = it) })
         fun snapshot(): Snapshot = slowly { runBlocking { cloud.snapshot() } }
 
-        /** Sends [change] as the app does; returns the Things id of anything it adds. */
-        fun send(change: Change): String = UUID.randomUUID().toString().also { id -> slowly { runBlocking { cloud.send(id, change) } } }.let(Ids::forOp)
+        /**
+         * Sends [change] as the app does; returns the Things id of anything it adds. Paced like
+         * someone using the phone: Things for Mac once crashed applying a burst of changes to the
+         * same few items, a second apart at most.
+         */
+        fun send(change: Change): String = UUID.randomUUID().toString().also { id ->
+            slowly { runBlocking { cloud.send(id, change) } }
+            Thread.sleep(PACE_MS)
+        }.let(Ids::forOp)
         val today = LocalDate.now()
 
         val start = snapshot()
