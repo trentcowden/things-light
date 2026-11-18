@@ -1,11 +1,12 @@
 package com.trentcowden.things.sync
 
-import com.trentcowden.things.api.Area
-import com.trentcowden.things.api.Heading
-import com.trentcowden.things.api.MoveTarget
-import com.trentcowden.things.api.Project
-import com.trentcowden.things.api.Snapshot
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Area
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Heading
+import com.trentcowden.things.model.MoveTarget
+import com.trentcowden.things.model.Project
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Task
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -17,7 +18,7 @@ data class Section(
     val title: String?,
     val items: List<TodoItem>,
     /**
-     * What moving a to-do into this section means ([OpRequest.section]): a heading's uuid, ""
+     * What moving a to-do into this section means ([Change.Reorder.section]): a heading's uuid, ""
      * for a project's to-dos under no heading, or Today's day or evening. Null: moves can't
      * come in from another section (Anytime and Someday group by project; changing that by
      * an arrow would be a surprise).
@@ -60,7 +61,7 @@ fun projectSections(items: List<TodoItem>, headings: List<Heading> = emptyList()
             // As in Things: later items (shown on request) go below the rest, soonest first, Someday last.
             { if (isLater(it.task)) 1 else 0 },
             { if (isLater(it.task)) it.task.startDate ?: "9999-99-99" else "" },
-            { if (it.waiting && it.key.startsWith("op:")) 1 else 0 },
+            { if (it.added) 1 else 0 },
             { it.task.index ?: Int.MAX_VALUE },
             { LIST_RANK[it.task.list] ?: 5 },
             { it.task.order },
@@ -93,7 +94,7 @@ enum class ThingsList(val key: String, val title: String) {
 }
 
 /** Phone-added to-dos (not yet in Things' order) go last, in the order they were added. */
-private val addedLast = compareBy<TodoItem> { if (it.waiting && it.key.startsWith("op:")) 1 else 0 }
+private val addedLast = compareBy<TodoItem> { if (it.added) 1 else 0 }
 
 /**
  * One of Things' lists, laid out as Things does: Today in its own order with This Evening
@@ -140,14 +141,9 @@ fun sidebarProjects(snapshot: Snapshot): List<Pair<Area?, List<Project>>> {
         snapshot.areas.mapNotNull { a -> byArea[a.uuid]?.takeIf { it.isNotEmpty() }?.let { a to it } }
 }
 
-/**
- * The project the tool opens to: the one chosen in Settings if it still
- * exists, else "Personal" in the "Trent" area, else the first in the sidebar.
- */
+/** The project the tool opens to: the one chosen in Settings (Start in) if it still exists, else the first in the sidebar. */
 fun homeProject(snapshot: Snapshot?, chosen: String?): Project? {
-    val projects = snapshot?.projects.orEmpty()
-    projects.firstOrNull { it.uuid == chosen }?.let { return it }
-    projects.firstOrNull { it.title.trim() == "Personal" && it.areaTitle?.trim() == "Trent" }?.let { return it }
+    snapshot?.projects?.firstOrNull { it.uuid == chosen }?.let { return it }
     return snapshot?.let { sidebarProjects(it).firstOrNull()?.second?.firstOrNull() }
 }
 
@@ -195,16 +191,10 @@ fun detailLine(item: TodoItem, today: LocalDate = LocalDate.now(), list: ThingsL
 /**
  * What a list screen shows: open to-dos, plus ones completed on this screen
  * ([kept], by key, as they looked when tapped), which stay in place, checked,
- * until the screen is left. Kept ones the overlay no longer has (the Mac
- * applied the completion) still show, as done.
+ * until the screen is left. Kept ones the overlay no longer has (the completion
+ * reached Things and a fetch dropped them) still show, as done.
  */
-fun visibleItems(
-    items: List<TodoItem>,
-    kept: Map<String, TodoItem>,
-    canonical: (String) -> String = { it },
-): List<TodoItem> {
-    // A to-do tapped while it was "op:<id>" may since have its Things id.
-    val kept = kept.values.associate { canonical(it.key) to it.copy(key = canonical(it.key)) }
+fun visibleItems(items: List<TodoItem>, kept: Map<String, TodoItem>): List<TodoItem> {
     val present = items.mapTo(HashSet()) { it.key }
     val shown = items.filter { !it.done || it.key in kept }
     val gone = kept.values.filter { it.key !in present }.map { it.copy(done = true) }

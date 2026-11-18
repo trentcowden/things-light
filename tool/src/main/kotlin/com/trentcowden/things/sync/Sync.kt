@@ -1,7 +1,7 @@
 package com.trentcowden.things.sync
 
 import com.trentcowden.things.cloud.CloudClient
-import com.trentcowden.things.cloud.CloudRelay
+import com.trentcowden.things.cloud.ThingsCloud
 import com.trentcowden.things.cloud.Download
 import com.trentcowden.things.cloud.FileHistoryStore
 import com.trentcowden.things.storage.ConfigStore
@@ -37,7 +37,7 @@ object Sync {
 
     lateinit var engine: SyncEngine
         private set
-    private lateinit var cloud: CloudRelay
+    private lateinit var cloud: ThingsCloud
 
     val view: StateFlow<SyncView> get() = engine.view
 
@@ -49,7 +49,7 @@ object Sync {
     fun init(filesDir: File) {
         if (::engine.isInitialized) return
         ConfigStore.init(filesDir)
-        cloud = CloudRelay(CloudClient(), FileHistoryStore(filesDir), { ConfigStore.account }, ConfigStore::setHistoryKey)
+        cloud = ThingsCloud(CloudClient(), FileHistoryStore(filesDir), { ConfigStore.account }, ConfigStore::setHistoryKey)
         engine = SyncEngine(cloud, FileSyncStore(filesDir))
         scope.launch {
             // One sync at a time; requests made meanwhile collapse into one more run.

@@ -23,15 +23,14 @@ import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
-import com.trentcowden.things.api.ChecklistItem
-import com.trentcowden.things.api.ListRef
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.Snapshot
+import com.trentcowden.things.model.ChecklistItem
+import com.trentcowden.things.model.ListRef
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Snapshot
 import com.trentcowden.things.sync.sidebarProjects
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Task
 import com.trentcowden.things.sync.Sync
 import com.trentcowden.things.sync.TodoItem
-import com.trentcowden.things.sync.canonical
 import com.trentcowden.things.sync.dayLabel
 import java.time.LocalDate
 import java.time.YearMonth
@@ -61,8 +60,7 @@ class TodoScreen(
     override fun Content() {
         val view by Sync.view.collectAsState()
         val overlaid = view.overlaid
-        // An add may have been given its Things id since this screen opened.
-        val item = overlaid.items.firstOrNull { it.key == overlaid.canonical(key) }
+        val item = overlaid.items.firstOrNull { it.key == key }
         ScreenScaffold {
             BackTopBar(
                 // Where it's filed: its project or area, or the Inbox.
@@ -294,7 +292,7 @@ class TodoScreen(
     }
 
     private fun pickPlace(item: TodoItem) {
-        val current = item.task.project ?: item.task.area ?: OpKind.INBOX.takeIf { item.task.list == "inbox" }
+        val current = item.task.project ?: item.task.area ?: Change.INBOX.takeIf { item.task.list == "inbox" }
         navigateTo(screenFactory = { MoveScreen(it, current) }) { to ->
             if (to.uuid != current) {
                 Sync.engine.update(item, moveTo = to)
@@ -389,7 +387,7 @@ class DeadlineScreen(
     }
 }
 
-/** Picks when a to-do is scheduled; returns a `when` value for the relay. */
+/** Picks when a to-do is scheduled; returns a When value (see [com.trentcowden.things.model.Change.Edit.whenValue]). */
 class WhenScreen(
     sealedActivity: SealedLightActivity,
     /** Scheduled already: show the trash, which clears it back to Anytime. */
@@ -528,12 +526,12 @@ class MoveScreen(sealedActivity: SealedLightActivity, private val current: Strin
     @Composable
     override fun Content() {
         val view by Sync.view.collectAsState()
-        val snapshot = view.cached?.state?.snapshot ?: Snapshot()
+        val snapshot = view.cached?.snapshot ?: Snapshot()
         val (scroll, scrollHere) = rememberScrollToSelected()
         ScreenScaffold {
             BackTopBar(title = "Move to", onBack = { goBack() })
             LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp()), scrollState = scroll) {
-                Place("Inbox", OpKind.INBOX, scrollHere)
+                Place("Inbox", Change.INBOX, scrollHere)
                 Box(modifier = Modifier.padding(top = 1f.gridUnitsAsDp()))
                 // Projects in no area first, then each area (itself a place) with its projects.
                 sidebarProjects(snapshot).forEach { (area, projects) ->

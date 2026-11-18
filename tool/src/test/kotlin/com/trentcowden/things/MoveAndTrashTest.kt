@@ -1,12 +1,11 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.Area
-import com.trentcowden.things.api.ListRef
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Project
-import com.trentcowden.things.api.RejectedException
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Area
+import com.trentcowden.things.model.ListRef
+import com.trentcowden.things.model.Project
+import com.trentcowden.things.model.RejectedException
+import com.trentcowden.things.model.Task
 import com.trentcowden.things.cloud.CloudObject
 import com.trentcowden.things.cloud.Writes
 import com.trentcowden.things.cloud.buildSnapshot
@@ -44,8 +43,8 @@ class MoveAndTrashTest {
         )
     }
 
-    private fun p(op: OpRequest): String = Writes(objects, today, 5.0).itemsFor(op)!!.getValue(op.task!!)["p"].toString()
-    private fun move(task: String, to: String) = p(OpRequest(id = "4f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.UPDATE, task = task, listId = to))
+    private fun p(change: Change): String = Writes(objects, today, 5.0).itemsFor("4f1c5a8e-1b2c-4d5e-8f90-123456789abc", change)!!.getValue(change.task!!)["p"].toString()
+    private fun move(task: String, to: String) = p(Change.Edit(task, moveTo = to))
 
     @Test
     fun `moves are written as Things writes them, only what changes`() {
@@ -53,31 +52,29 @@ class MoveAndTrashTest {
         assertEquals("""{"pr":["Q"],"agr":[],"md":5.0}""", move("inH", "Q"), "out from under its heading")
         assertEquals("""{"pr":["P"],"st":1,"md":5.0}""", move("inbox", "P"), "out of the Inbox, as Things writes it")
         assertEquals("""{"pr":[],"ar":["A"],"md":5.0}""", move("inP", "A"), "to an area, as Things writes it")
-        assertEquals("""{"pr":[],"st":0,"sr":null,"tir":$day,"md":5.0}""", move("sched", OpKind.INBOX), "to the Inbox: unscheduled, deadline kept")
+        assertEquals("""{"pr":[],"st":0,"sr":null,"tir":$day,"md":5.0}""", move("sched", Change.INBOX), "to the Inbox: unscheduled, deadline kept")
         assertFailsWith<RejectedException> { move("inP", "gone") }
     }
 
     @Test
     fun `deleting puts it in Things' Trash`() {
-        assertEquals("""{"tr":true,"md":5.0}""", p(OpRequest(id = "5f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.TRASH, task = "inP")))
-        val after = HashMap(objects).also { replay(it, listOf(JsonObject(Writes(objects, today, 5.0).itemsFor(OpRequest(id = "x", kind = OpKind.TRASH, task = "inP"))!!))) }
+        assertEquals("""{"tr":true,"md":5.0}""", p(Change.Trash("inP")))
+        val after = HashMap(objects).also { replay(it, listOf(JsonObject(Writes(objects, today, 5.0).itemsFor("x", Change.Trash("inP"))!!))) }
         assertNull(buildSnapshot(after, today).tasks.firstOrNull { it.uuid == "inP" }, "no longer shown")
     }
 
     @Test
     fun `moves and deletes show at once`() = runTest {
         val clock = TestClock()
-        val relay = FakeRelay(clock)
-        relay.push(
-            listOf(
-                Task("a", list = "anytime", project = "P", projectTitle = "Work", heading = "H", headingTitle = "Heading"),
-                Task("b", list = "inbox"),
-                Task("c", list = "today", startDate = today.toString(), project = "P", projectTitle = "Work"),
-            ),
+        val backend = FakeBackend()
+        backend.push(
+            Task("a", list = "anytime", project = "P", projectTitle = "Work", heading = "H", headingTitle = "Heading"),
+            Task("b", list = "inbox"),
+            Task("c", list = "today", startDate = today.toString(), project = "P", projectTitle = "Work"),
         )
-        relay.snapshot = relay.snapshot!!.copy(projects = listOf(Project("P", "Work"), Project("Q", "Home")), areas = listOf(Area("A", "Trent")))
+        backend.snapshot = backend.snapshot.copy(projects = listOf(Project("P", "Work"), Project("Q", "Home")), areas = listOf(Area("A", "Trent")))
         var ids = 0
-        val engine = SyncEngine(relay, MemoryStore(), clock = { clock() }, newId = { "id${++ids}" })
+        val engine = SyncEngine(backend, MemoryStore(), clock = { clock() }, newId = { "id${++ids}" })
         engine.sync()
         fun item(key: String) = engine.view.value.overlaid.items.first { it.key == key }
 
@@ -85,7 +82,7 @@ class MoveAndTrashTest {
         assertEquals(listOf("Q", "Home", null, null), item("a").task.let { listOf(it.project, it.projectTitle, it.heading, it.area) })
         engine.update(item("b"), moveTo = ListRef("A", "Trent"))
         assertEquals(listOf("A", "anytime", null), item("b").task.let { listOf(it.area, it.list, it.project) })
-        engine.update(item("c"), moveTo = ListRef(OpKind.INBOX, "Inbox"))
+        engine.update(item("c"), moveTo = ListRef(Change.INBOX, "Inbox"))
         assertEquals(listOf("inbox", null, null), item("c").task.let { listOf(it.list, it.startDate, it.project) })
 
         engine.trash(item("a"))

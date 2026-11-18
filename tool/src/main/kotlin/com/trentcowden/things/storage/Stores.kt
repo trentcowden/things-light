@@ -1,6 +1,6 @@
 package com.trentcowden.things.storage
 
-import com.trentcowden.things.api.RelayState
+import com.trentcowden.things.model.Snapshot
 import kotlinx.serialization.Serializable
 import java.io.File
 
@@ -13,18 +13,20 @@ interface SyncStore {
     fun clearState()
 }
 
-/** The last state fetched from the relay, so the tool opens instantly and offline. */
+/** The account as last fetched, so the tool opens instantly and offline. */
 @Serializable
 data class CachedState(
-    val state: RelayState,
+    val snapshot: Snapshot,
     /** Millis when the fetch that produced it started. */
     val fetchedAt: Long,
 )
 
 /** [SyncStore] on versioned JSON files in the tool's private storage. */
 class FileSyncStore(filesDir: File) : SyncStore {
-    private val queueFile = VersionedJsonFile(File(filesDir, "queue.json"), LocalQueue.serializer(), 1)
-    private val stateFile = VersionedJsonFile(File(filesDir, "state.json"), CachedState.serializer(), 1)
+    private val queueFile = VersionedJsonFile(File(filesDir, "queue.json"), LocalQueue.serializer(), LocalQueue.VERSION, LocalQueue::migrate)
+
+    /** 2: just the snapshot (1 was the relay's reply). An older one is dropped; the next sync rebuilds it. */
+    private val stateFile = VersionedJsonFile(File(filesDir, "state.json"), CachedState.serializer(), 2)
 
     override fun loadQueue() = queueFile.read() ?: LocalQueue()
     override fun saveQueue(queue: LocalQueue) {

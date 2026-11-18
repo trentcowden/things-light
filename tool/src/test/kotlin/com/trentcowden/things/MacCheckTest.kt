@@ -1,16 +1,12 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.ChecklistAction
-import com.trentcowden.things.api.HeadingAction
-import com.trentcowden.things.api.TagAction
-import com.trentcowden.things.api.MoveTarget
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Ordering
-import com.trentcowden.things.api.Snapshot
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.MoveTarget
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.Snapshot
 import com.trentcowden.things.cloud.CloudAccount
 import com.trentcowden.things.cloud.CloudClient
-import com.trentcowden.things.cloud.CloudRelay
+import com.trentcowden.things.cloud.ThingsCloud
 import com.trentcowden.things.cloud.FileHistoryStore
 import com.trentcowden.things.cloud.Ids
 import com.trentcowden.things.sync.sidebarProjects
@@ -119,10 +115,11 @@ class MacCheckTest {
         assumeTrue("No Things for Mac database on this machine", database != null)
 
         var account = CloudAccount(email!!, password!!, null)
-        val relay = CloudRelay(CloudClient(), FileHistoryStore(tempDir()), { account }, { account = account.copy(historyKey = it) })
-        fun snapshot(): Snapshot = slowly { runBlocking { relay.state() } }.snapshot!!
-        fun post(op: OpRequest) = slowly { runBlocking { relay.post(op) } }
-        fun id() = UUID.randomUUID().toString()
+        val cloud = ThingsCloud(CloudClient(), FileHistoryStore(tempDir()), { account }, { account = account.copy(historyKey = it) })
+        fun snapshot(): Snapshot = slowly { runBlocking { cloud.snapshot() } }
+
+        /** Sends [change] as the app does; returns the Things id of anything it adds. */
+        fun send(change: Change): String = UUID.randomUUID().toString().also { id -> slowly { runBlocking { cloud.send(id, change) } } }.let(Ids::forOp)
         val today = LocalDate.now()
 
         val start = snapshot()
@@ -132,20 +129,19 @@ class MacCheckTest {
         val area = start.areas.firstOrNull() ?: fail("No area in Things to check moving to")
         println("Checking in project “${project.title}” (and area “${area.title}”)")
 
-        val a = post(OpRequest(id(), OpKind.ADD, title = "things-light test (safe to delete) A")).thingsId!!
+        val a = send(Change.Add("things-light test (safe to delete) A"))
         // Left to clean up if a step fails.
         var leftB: String? = null
         var leftHeading: String? = null
         var leftTag: String? = null
         try {
             // 1. Add: a to-do in the Inbox, one in the project for Today, a heading, a checklist.
-            val b = post(OpRequest(id(), OpKind.ADD, title = "things-light test (safe to delete) B", listId = project.uuid, whenValue = "today")).thingsId!!
+            val b = send(Change.Add("things-light test (safe to delete) B", today = true, list = project.uuid))
             leftB = b
-            val heading = OpRequest(id(), OpKind.HEADING, action = HeadingAction.ADD, listId = project.uuid, title = "things-light test heading (safe to delete)")
-                .also { post(it) }.let { Ids.forOp(it.id) }
+            val heading = send(Change.AddHeading(project.uuid, "things-light test heading (safe to delete)"))
             leftHeading = heading
-            post(OpRequest(id(), OpKind.CHECKLIST, task = a, action = ChecklistAction.ADD, title = "one"))
-            post(OpRequest(id(), OpKind.CHECKLIST, task = a, action = ChecklistAction.ADD, title = "two"))
+            send(Change.AddChecklistItem(a, "one"))
+            send(Change.AddChecklistItem(a, "two"))
             awaitMac(
                 "add",
                 mapOf(
@@ -158,16 +154,16 @@ class MacCheckTest {
 
             // 2. Edit: title, notes, This Evening, a deadline, a tick; B under the heading; the heading renamed and moved to the top.
             val due = today.plusDays(3)
-            post(OpRequest(id(), OpKind.UPDATE, task = a, title = "things-light test (safe to delete) A edited", notes = "notes ✓ ünïcode", whenValue = "evening", deadline = due.toString()))
+            send(Change.Edit(a, title = "things-light test (safe to delete) A edited", notes = "notes ✓ ünïcode", whenValue = "evening", deadline = due.toString()))
             val one = snapshot().tasks.first { it.uuid == a }.checklist.first()
-            post(OpRequest(id(), OpKind.CHECK, task = a, item = one.uuid, itemTitle = one.title, itemIndex = 0, done = true))
-            post(OpRequest(id(), OpKind.MOVE, task = b, positions = mapOf(b to 0), ordering = Ordering.LIST, section = heading))
-            post(OpRequest(id(), OpKind.HEADING, action = HeadingAction.RENAME, item = heading, title = "things-light test heading renamed (safe to delete)"))
-            val tag = OpRequest(id(), OpKind.TAG, action = TagAction.ADD, title = "things-light test tag").also { post(it) }.let { Ids.forOp(it.id) }
+            send(Change.Tick(a, one.uuid, one.title, 0, true))
+            send(Change.Reorder(mapOf(b to 0), Ordering.LIST, b, heading))
+            send(Change.RenameHeading(heading, "things-light test heading renamed (safe to delete)"))
+            val tag = send(Change.AddTag("things-light test tag"))
             leftTag = tag
-            post(OpRequest(id(), OpKind.UPDATE, task = a, tags = listOf(tag)))
+            send(Change.Edit(a, tags = listOf(tag)))
             val top = snapshot().headings.filter { it.project == project.uuid }.minOf { it.index } - 512
-            post(OpRequest(id(), OpKind.MOVE, positions = mapOf(heading to top), ordering = Ordering.LIST))
+            send(Change.Reorder(mapOf(heading to top), Ordering.LIST))
             awaitMac(
                 "edit",
                 mapOf(
@@ -184,10 +180,10 @@ class MacCheckTest {
 
             // 3. Move and reschedule: A to the project, months out, no deadline; B into This Evening; reorder A.
             val later = today.plusDays(45)
-            post(OpRequest(id(), OpKind.UPDATE, task = a, listId = project.uuid, whenValue = later.toString(), deadline = ""))
-            post(OpRequest(id(), OpKind.MOVE, task = b, positions = mapOf(b to -100_000), ordering = Ordering.TODAY, section = MoveTarget.EVENING))
-            post(OpRequest(id(), OpKind.MOVE, positions = mapOf(a to 123_457), ordering = Ordering.LIST))
-            post(OpRequest(id(), OpKind.TAG, action = TagAction.RENAME, item = tag, title = "things-light test tag renamed"))
+            send(Change.Edit(a, whenValue = later.toString(), deadline = "", moveTo = project.uuid))
+            send(Change.Reorder(mapOf(b to -100_000), Ordering.TODAY, b, MoveTarget.EVENING))
+            send(Change.Reorder(mapOf(a to 123_457), Ordering.LIST))
+            send(Change.RenameTag(tag, "things-light test tag renamed"))
             awaitMac(
                 "move",
                 mapOf(
@@ -201,9 +197,9 @@ class MacCheckTest {
 
             // 4. Delete the heading (B goes to the heading above, or out from under any); A to the area, then the Inbox.
             val above = snapshot().headings.filter { it.project == project.uuid && it.uuid != heading && it.index < top }.maxByOrNull { it.index }
-            post(OpRequest(id(), OpKind.HEADING, action = HeadingAction.DELETE, item = heading))
-            post(OpRequest(id(), OpKind.UPDATE, task = a, listId = area.uuid))
-            post(OpRequest(id(), OpKind.TAG, action = TagAction.DELETE, item = tag))
+            send(Change.DeleteHeading(heading))
+            send(Change.Edit(a, moveTo = area.uuid))
+            send(Change.DeleteTag(tag))
             awaitMac(
                 "delete heading, to an area",
                 mapOf(
@@ -215,20 +211,20 @@ class MacCheckTest {
             )
             leftTag = null
             leftHeading = null
-            post(OpRequest(id(), OpKind.UPDATE, task = a, listId = OpKind.INBOX))
+            send(Change.Edit(a, moveTo = Change.INBOX))
             awaitMac("to the Inbox", mapOf("A in the Inbox, unscheduled" to { mac(a)?.let { it.start == 0 && it.startDate == null && it.area == null } == true }))
 
             // 5. Delete A (to the Trash); complete B.
-            post(OpRequest(id(), OpKind.TRASH, task = a))
-            post(OpRequest(id(), OpKind.COMPLETE, task = b))
+            send(Change.Trash(a))
+            send(Change.Complete(b))
             awaitMac("delete, complete", mapOf("A in the Trash" to { mac(a)?.trashed == true }, "B completed" to { mac(b)?.status == 3 }))
             leftB = null
         } finally {
             // Leave nothing behind, whatever failed.
-            runCatching { if (mac(a)?.trashed != true) post(OpRequest(id(), OpKind.TRASH, task = a)) }
-            leftB?.let { runCatching { post(OpRequest(id(), OpKind.COMPLETE, task = it)) } }
-            leftHeading?.let { runCatching { post(OpRequest(id(), OpKind.HEADING, action = HeadingAction.DELETE, item = it)) } }
-            leftTag?.let { runCatching { post(OpRequest(id(), OpKind.TAG, action = TagAction.DELETE, item = it)) } }
+            runCatching { if (mac(a)?.trashed != true) send(Change.Trash(a)) }
+            leftB?.let { runCatching { send(Change.Complete(it)) } }
+            leftHeading?.let { runCatching { send(Change.DeleteHeading(it)) } }
+            leftTag?.let { runCatching { send(Change.DeleteTag(it)) } }
         }
     }
 }

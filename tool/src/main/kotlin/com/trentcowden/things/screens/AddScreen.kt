@@ -14,7 +14,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
 import com.thelightphone.sdk.ui.LightThemeTokens
-import com.trentcowden.things.api.ListRef
+import com.trentcowden.things.model.ListRef
 import com.trentcowden.things.sync.Sync
 
 /** New to-do: type a title, SAVE. It's filed in [project] (the one on screen), else Today if [today], else the Inbox. */

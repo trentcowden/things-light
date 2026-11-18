@@ -1,15 +1,14 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.ChecklistAction
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.RejectedException
-import com.trentcowden.things.api.RelayException
-import com.trentcowden.things.api.UnauthorizedException
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.RejectedException
+import com.trentcowden.things.model.SlowDownException
+import com.trentcowden.things.model.SyncException
+import com.trentcowden.things.model.UnauthorizedException
 import com.trentcowden.things.cloud.CloudAccount
 import com.trentcowden.things.cloud.CloudClient
 import com.trentcowden.things.cloud.CloudObject
-import com.trentcowden.things.cloud.CloudRelay
+import com.trentcowden.things.cloud.ThingsCloud
 import com.trentcowden.things.cloud.HistoryStore
 import com.trentcowden.things.cloud.Ids
 import com.trentcowden.things.cloud.StoredHistory
@@ -206,22 +205,15 @@ class WritesTest {
         )
     }
     private val writes = Writes(objects, TODAY, 1000.5)
-    private fun op(kind: String, vararg extra: Pair<String, Any?>): OpRequest {
-        val m = mapOf(*extra)
-        return OpRequest(
-            id = "2f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = kind, title = m["title"] as String?,
-            whenValue = m["when"] as String?, listId = m["list"] as String?, task = m["task"] as String?,
-            notes = m["notes"] as String?, item = m["item"] as String?, itemTitle = m["itemTitle"] as String?,
-            itemIndex = m["itemIndex"] as Int?, done = m["done"] as Boolean?, action = m["action"] as String?,
-        )
-    }
+    private val opId = "2f1c5a8e-1b2c-4d5e-8f90-123456789abc"
+    private fun Writes.of(change: Change) = itemsFor(opId, change)
     private fun only(items: Map<String, JsonObject>?): Pair<String, JsonObject> = items!!.entries.single().toPair()
     private fun JsonObject.p() = getValue("p").jsonObject
     private fun JsonObject.str(k: String) = getValue(k).jsonPrimitive.content
 
     @Test
     fun `adds copy Things' own create`() {
-        val (id, item) = only(writes.itemsFor(op(OpKind.ADD, "title" to "New", "list" to P)))
+        val (id, item) = only(writes.of(Change.Add("New", list = P)))
         assertEquals(Ids.forOp("2f1c5a8e-1b2c-4d5e-8f90-123456789abc"), id)
         assertEquals(0, item.getValue("t").jsonPrimitive.int)
         assertEquals("Task7", item.str("e"))
@@ -234,12 +226,12 @@ class WritesTest {
         assertEquals(JsonPrimitive(false), p["lt"])
         assertEquals(obj("""{"_t":"tx","t":1,"ch":0,"v":""}"""), p["nt"])
 
-        val inbox = only(writes.itemsFor(op(OpKind.ADD, "title" to "Inbox"))).second.p()
+        val inbox = only(writes.of(Change.Add("Inbox"))).second.p()
         assertEquals(0, inbox.getValue("st").jsonPrimitive.int)
         assertEquals(JsonPrimitive(true), inbox["lt"])
         assertEquals(JsonNull, inbox["md"])
 
-        val today = only(writes.itemsFor(op(OpKind.ADD, "title" to "Today", "when" to "today", "list" to "A1"))).second.p()
+        val today = only(writes.of(Change.Add("Today", today = true, list = "A1"))).second.p()
         assertEquals(listOf(JsonPrimitive("A1")), (today.getValue("ar") as kotlinx.serialization.json.JsonArray).toList())
         assertEquals(day("2026-11-17"), today.getValue("sr").jsonPrimitive.content.toLong())
         assertEquals(today["sr"], today["tir"])
@@ -248,24 +240,24 @@ class WritesTest {
     @Test
     fun `an add Things already has isn't sent again`() {
         val again = HashMap(objects).apply { put(Ids.forOp("2f1c5a8e-1b2c-4d5e-8f90-123456789abc"), CloudObject("Task")) }
-        assertNull(Writes(again, TODAY, 1.0).itemsFor(op(OpKind.ADD, "title" to "New")))
+        assertNull(Writes(again, TODAY, 1.0).of(Change.Add("New")))
     }
 
     @Test
     fun `complete, reopen and edit`() {
-        val (_, done) = only(writes.itemsFor(op(OpKind.COMPLETE, "task" to "T")))
+        val (_, done) = only(writes.of(Change.Complete("T")))
         assertEquals(obj("""{"ss":3,"sp":1000.5,"md":1000.5}"""), done.p())
         assertEquals("Task7", done.str("e"))
-        assertEquals(obj("""{"ss":0,"sp":null,"md":1000.5}"""), only(writes.itemsFor(op(OpKind.UNCOMPLETE, "task" to "T"))).second.p())
+        assertEquals(obj("""{"ss":0,"sp":null,"md":1000.5}"""), only(writes.of(Change.Reopen("T"))).second.p())
 
-        val edit = only(writes.itemsFor(op(OpKind.UPDATE, "task" to "T", "title" to "Renamed", "notes" to "line one ✓ 🎉", "when" to "evening"))).second.p()
+        val edit = only(writes.of(Change.Edit("T", title = "Renamed", notes = "line one ✓ 🎉", whenValue = "evening"))).second.p()
         assertEquals("Renamed", edit.str("tt"))
         // CRC32 of the UTF-8 text, as computed by Python's zlib.crc32.
         assertEquals(obj("""{"_t":"tx","t":1,"ch":3235752922,"v":"line one ✓ 🎉"}"""), edit["nt"])
         assertEquals(1, edit.getValue("sb").jsonPrimitive.int)
         assertEquals(1, edit.getValue("st").jsonPrimitive.int)
 
-        fun whenOf(w: String) = only(writes.itemsFor(op(OpKind.UPDATE, "task" to "T", "when" to w))).second.p()
+        fun whenOf(w: String) = only(writes.of(Change.Edit("T", whenValue = w))).second.p()
         assertEquals(obj("""{"st":2,"sr":${day("2026-11-18")},"tir":${day("2026-11-18")},"sb":0,"md":1000.5}"""), whenOf("tomorrow"))
         assertEquals(obj("""{"st":2,"sr":null,"tir":null,"sb":0,"md":1000.5}"""), whenOf("someday"))
         assertEquals(obj("""{"st":1,"sr":null,"tir":null,"sb":0,"md":1000.5}"""), whenOf("anytime"))
@@ -274,35 +266,35 @@ class WritesTest {
 
     @Test
     fun `checklist changes`() {
-        val (tick, t) = only(writes.itemsFor(op(OpKind.CHECK, "task" to "T", "item" to "c2", "itemTitle" to "two", "itemIndex" to 1, "done" to true)))
+        val (tick, t) = only(writes.of(Change.Tick("T", "c2", "two", 1, true)))
         assertEquals("c2", tick)
         assertEquals("ChecklistItem3", t.str("e"))
         assertEquals(obj("""{"ss":3,"sp":1000.5,"md":1000.5}"""), t.p())
         // An id that's gone falls back to the title nearest the position.
-        val (byTitle, _) = only(writes.itemsFor(op(OpKind.CHECK, "task" to "T", "item" to "old", "itemTitle" to "one", "itemIndex" to 0, "done" to false)))
+        val (byTitle, _) = only(writes.of(Change.Tick("T", "old", "one", 0, false)))
         assertEquals("c1", byTitle)
 
-        val (newId, add) = only(writes.itemsFor(op(OpKind.CHECKLIST, "action" to ChecklistAction.ADD, "task" to "T", "title" to "three")))
+        val (newId, add) = only(writes.of(Change.AddChecklistItem("T", "three")))
         assertEquals(Ids.forOp("2f1c5a8e-1b2c-4d5e-8f90-123456789abc"), newId)
         assertEquals(8, add.p().getValue("ix").jsonPrimitive.int, "after the last item")
         assertEquals(listOf(JsonPrimitive("T")), (add.p().getValue("ts") as kotlinx.serialization.json.JsonArray).toList())
 
-        val rename = only(writes.itemsFor(op(OpKind.CHECKLIST, "action" to ChecklistAction.RENAME, "task" to "T", "item" to "c1", "itemTitle" to "one", "itemIndex" to 0, "title" to "uno"))).second
+        val rename = only(writes.of(Change.RenameChecklistItem("T", "c1", "one", 0, "uno"))).second
         assertEquals(obj("""{"tt":"uno","md":1000.5}"""), rename.p())
-        val (gone, delete) = only(writes.itemsFor(op(OpKind.CHECKLIST, "action" to ChecklistAction.DELETE, "task" to "T", "item" to "c1", "itemTitle" to "one", "itemIndex" to 0)))
+        val (gone, delete) = only(writes.of(Change.DeleteChecklistItem("T", "c1", "one", 0)))
         assertEquals("c1", gone)
         assertEquals(obj("""{"t":2,"e":"ChecklistItem3","p":{}}"""), delete)
-        assertNull(writes.itemsFor(op(OpKind.CHECKLIST, "action" to ChecklistAction.DELETE, "task" to "T", "item" to "x", "itemTitle" to "nope", "itemIndex" to 0)), "already deleted")
+        assertNull(writes.of(Change.DeleteChecklistItem("T", "x", "nope", 0)), "already deleted")
     }
 
     @Test
-    fun `changes to to-dos phone-added or gone`() {
-        // A to-do added on the phone is named "op:<add id>" until it's synced.
+    fun `changes to to-dos added on the phone, or gone`() {
+        // A to-do added on the phone has its Things id from the start.
         val added = Ids.forOp("11111111-1b2c-4d5e-8f90-123456789abc")
         val withAdded = HashMap(objects).apply { put(added, CloudObject("Task")) }
-        val (id, _) = only(Writes(withAdded, TODAY, 1.0).itemsFor(op(OpKind.COMPLETE, "task" to "op:11111111-1b2c-4d5e-8f90-123456789abc")))
+        val (id, _) = only(Writes(withAdded, TODAY, 1.0).of(Change.Complete(added)))
         assertEquals(added, id)
-        assertFailsWith<RejectedException> { writes.itemsFor(op(OpKind.COMPLETE, "task" to "deleted-elsewhere")) }
+        assertFailsWith<RejectedException> { writes.of(Change.Complete("deleted-elsewhere")) }
     }
 }
 
@@ -355,7 +347,7 @@ private class MemoryHistory : HistoryStore {
     }
 }
 
-class CloudRelayTest {
+class ThingsCloudTest {
     private val cloud = FakeCloud().apply {
         entries += entry(P, 0, "Task7", """{"tp":1,"tt":"Personal","ss":0,"st":1}""")
         entries += entry("T", 0, "Task7", """{"tp":0,"tt":"Task","ss":0,"st":1,"pr":["$P"]}""")
@@ -363,75 +355,74 @@ class CloudRelayTest {
     }
     private val store = MemoryHistory()
     private var account: CloudAccount? = CloudAccount("me@example.com", "pw", null)
-    private val relay = CloudRelay(
+    private val cloudAccount = ThingsCloud(
         CloudClient(cloud.engine), store, { account }, { k -> account = account?.copy(historyKey = k) },
         today = { TODAY }, nowSeconds = { 1000.5 },
     )
 
     @Test
     fun `signs in once, reads history in pages, then only what's new`() = runTest {
-        val state = relay.state()
+        val snapshot = cloudAccount.snapshot()
         assertEquals("KEY1", account!!.historyKey)
-        assertEquals(listOf("Task renamed"), state.snapshot!!.tasks.map { it.title })
+        assertEquals(listOf("Task renamed"), snapshot.tasks.map { it.title })
         assertEquals(3, store.saved!!.history.index)
         assertEquals(1, cloud.requests.count { it.contains("/account/") })
 
         cloud.entries += entry("T", 1, "Task7", """{"ss":3}""")
         cloud.requests.clear()
-        assertEquals(emptyList(), relay.state().snapshot!!.tasks)
+        assertEquals(emptyList(), cloudAccount.snapshot().tasks)
         assertEquals(listOf("GET /version/1/history/KEY1/items?start-index=3"), cloud.requests)
     }
 
     @Test
     fun `a change is committed on top of the latest history`() = runTest {
-        relay.state()
-        val result = relay.post(OpRequest(id = "2f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.COMPLETE, task = "T"))
-        assertEquals("applied", result.status)
+        cloudAccount.snapshot()
+        cloudAccount.send("2f1c5a8e-1b2c-4d5e-8f90-123456789abc", Change.Complete("T"))
         assertTrue(cloud.requests.any { it == "POST /version/1/history/KEY1/commit?ancestor-index=3&_cnt=1" })
         assertEquals(obj("""{"T":{"t":1,"e":"Task7","p":{"ss":3,"sp":1000.5,"md":1000.5}}}"""), cloud.entries.last())
-        assertTrue(relay.state().snapshot!!.tasks.isEmpty())
+        assertTrue(cloudAccount.snapshot().tasks.isEmpty())
     }
 
     @Test
     fun `someone else committing first means catching up and trying again`() = runTest {
-        relay.state()
+        cloudAccount.snapshot()
         cloud.entries += entry("T", 1, "Task7", """{"tt":"Changed on the Mac"}""")
-        relay.post(OpRequest(id = "2f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.COMPLETE, task = "T"))
+        cloudAccount.send("2f1c5a8e-1b2c-4d5e-8f90-123456789abc", Change.Complete("T"))
         assertEquals(5, cloud.entries.size)
         cloud.conflictNext = true
-        relay.post(OpRequest(id = "3f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.UNCOMPLETE, task = "T"))
+        cloudAccount.send("3f1c5a8e-1b2c-4d5e-8f90-123456789abc", Change.Reopen("T"))
         assertEquals(6, cloud.entries.size)
     }
 
     @Test
     fun `an add is sent once, even if sent again`() = runTest {
-        val add = OpRequest(id = "2f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.ADD, title = "From the phone", listId = P)
-        assertEquals(Ids.forOp(add.id), relay.post(add).thingsId)
-        relay.post(add) // e.g. the reply was lost
+        val add = Change.Add("From the phone", list = P)
+        cloudAccount.send("2f1c5a8e-1b2c-4d5e-8f90-123456789abc", add)
+        cloudAccount.send("2f1c5a8e-1b2c-4d5e-8f90-123456789abc", add) // e.g. the reply was lost
         assertEquals(4, cloud.entries.size)
-        assertEquals(listOf("Task renamed", "From the phone"), relay.state().snapshot!!.tasks.map { it.title }.sorted().reversed())
+        assertEquals(listOf("Task renamed", "From the phone"), cloudAccount.snapshot().tasks.map { it.title }.sorted().reversed())
     }
 
     @Test
     fun `a wrong password, a stale key, and being asked to slow down`() = runTest {
         account = CloudAccount("me@example.com", "wrong", null)
-        assertFailsWith<UnauthorizedException> { relay.state() }
+        assertFailsWith<UnauthorizedException> { cloudAccount.snapshot() }
 
         account = CloudAccount("me@example.com", "pw", "OLDKEY")
-        relay.state() // the old key is refused: sign in again
+        cloudAccount.snapshot() // the old key is refused: sign in again
         assertEquals("KEY1", account!!.historyKey)
 
         cloud.throttleNext = true
-        val e = assertFailsWith<RelayException> { relay.post(OpRequest(id = "2f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.COMPLETE, task = "T")) }
-        assertFalse(e is RejectedException, "429 is retried later, not a failed change")
+        val e = assertFailsWith<SyncException> { cloudAccount.send("2f1c5a8e-1b2c-4d5e-8f90-123456789abc", Change.Complete("T")) }
+        assertTrue(e is SlowDownException, "429 is retried later, not a failed change")
     }
 
     @Test
     fun `another account starts from scratch`() = runTest {
-        relay.state()
+        cloudAccount.snapshot()
         account = CloudAccount("other@example.com", "pw", null)
         cloud.requests.clear()
-        relay.state()
+        cloudAccount.snapshot()
         assertEquals("GET /version/1/history/KEY1/items?start-index=0", cloud.requests[1])
         assertEquals("other@example.com", store.saved!!.account)
     }
@@ -439,13 +430,13 @@ class CloudRelayTest {
     @Test
     fun `the sync engine adds, completes and undoes through Things Cloud`() = runTest {
         val clock = TestClock()
-        val engine = SyncEngine(relay, MemoryStore(), clock::invoke)
+        val engine = SyncEngine(cloudAccount, MemoryStore(), clock::invoke)
         engine.sync()
-        val key = engine.add("Phone to-do", today = false, list = com.trentcowden.things.api.ListRef(P, "Personal"))
+        val key = engine.add("Phone to-do", today = false, list = com.trentcowden.things.model.ListRef(P, "Personal"))
         assertEquals(1, engine.view.value.overlaid.waiting)
         engine.sync()
         val added = engine.view.value.overlaid.items.single { it.task.title == "Phone to-do" }
-        assertEquals(Ids.forOp(key.removePrefix("op:")), added.key)
+        assertEquals(key, added.key)
         assertTrue(engine.view.value.queue.ops.isEmpty(), "sent and in the fetched state: done with it")
 
         engine.toggle(added)

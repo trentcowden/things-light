@@ -1,12 +1,12 @@
 package com.trentcowden.things.cloud
 
-import com.trentcowden.things.api.Area
-import com.trentcowden.things.api.ChecklistItem
-import com.trentcowden.things.api.Heading
-import com.trentcowden.things.api.Tag
-import com.trentcowden.things.api.Project
-import com.trentcowden.things.api.Snapshot
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Area
+import com.trentcowden.things.model.ChecklistItem
+import com.trentcowden.things.model.Heading
+import com.trentcowden.things.model.Tag
+import com.trentcowden.things.model.Project
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Task
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -63,7 +63,7 @@ internal fun schedule(o: CloudObject, today: LocalDate): Schedule {
     return Schedule(list, start, o.int("sb") == 1)
 }
 
-/** What the screens show (the shape the relay used to send), from the account's objects. */
+/** What the screens show, from the account's objects: open to-dos, projects, headings, areas and tags. */
 fun buildSnapshot(objects: Map<String, CloudObject>, today: LocalDate, generatedAt: Instant = Instant.now()): Snapshot {
     val tasks = objects.filterValues { it.kind == "Task" }
     val headings = tasks.filterValues { it.int("tp") == TYPE_HEADING }
@@ -132,9 +132,8 @@ fun buildSnapshot(objects: Map<String, CloudObject>, today: LocalDate, generated
         tasks = todos,
         projects = projects,
         areas = areas,
-        tags = tagTitles.values.sorted(),
         headings = headingList,
-        tagList = objects.entries
+        tags = objects.entries
             .filter { it.value.kind == "Tag" }
             .sortedWith(compareBy({ it.value.int("ix") }, { it.key }))
             .map { (id, o) -> Tag(id, o.text("tt"), o.first("pn"), o.int("ix")) },

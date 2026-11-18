@@ -59,7 +59,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, S
                         }
                     }
                 }
-                val home = homeProject(view.cached?.state?.snapshot, ConfigStore.homeProject)
+                val home = homeProject(view.cached?.snapshot, ConfigStore.homeProject)
                 val startIn = ThingsList.of(ConfigStore.homeProject)?.title ?: home?.title?.trim() ?: "First project"
                 Action("Start in", startIn) {
                     navigateTo(screenFactory = { ProjectPickerScreen(it, "Start in", ThingsList.of(ConfigStore.homeProject)?.key ?: home?.uuid) }) { uuid ->

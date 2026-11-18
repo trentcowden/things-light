@@ -1,18 +1,14 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.ChecklistAction
-import com.trentcowden.things.api.HeadingAction
-import com.trentcowden.things.api.TagAction
-import com.trentcowden.things.api.MoveTarget
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Ordering
-import com.trentcowden.things.api.Snapshot
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.MoveTarget
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Task
 import com.trentcowden.things.cloud.CloudAccount
 import com.trentcowden.things.cloud.CloudClient
 import com.trentcowden.things.cloud.CloudObject
-import com.trentcowden.things.cloud.CloudRelay
+import com.trentcowden.things.cloud.ThingsCloud
 import com.trentcowden.things.cloud.FileHistoryStore
 import com.trentcowden.things.cloud.Ids
 import com.trentcowden.things.cloud.applyNote
@@ -177,21 +173,19 @@ class RealCloudTest {
         needAccount()
         assumeTrue("Write round trip off (THINGS_CLOUD_WRITE_TESTS=true in .env to run it)", writeTests)
         var account = CloudAccount(email!!, password!!, null)
-        val relay = CloudRelay(CloudClient(), FileHistoryStore(tempDir()), { account }, { account = account.copy(historyKey = it) })
-        fun op(kind: String, task: String? = null, title: String? = null, notes: String? = null, whenValue: String? = null,
-               action: String? = null, item: String? = null, itemTitle: String? = null, itemIndex: Int? = null, done: Boolean? = null) =
-            OpRequest(UUID.randomUUID().toString(), kind, title, whenValue, null, task, notes, item, itemTitle, itemIndex, done, action)
-        fun snapshot(): Snapshot = slowly { runBlocking { relay.state() } }.snapshot!!
-        fun post(o: OpRequest) = slowly { runBlocking { relay.post(o) } }
+        val cloud = ThingsCloud(CloudClient(), FileHistoryStore(tempDir()), { account }, { account = account.copy(historyKey = it) })
+        fun snapshot(): Snapshot = slowly { runBlocking { cloud.snapshot() } }
 
-        val add = op(OpKind.ADD, title = "things-light test (safe to delete)")
-        val id = assertNotNull(post(add).thingsId)
+        /** Sends [change] as the app does; returns its op id (the Things id of anything it adds). */
+        fun send(change: Change): String = UUID.randomUUID().toString().also { id -> slowly { runBlocking { cloud.send(id, change) } } }
+
+        val id = Ids.forOp(send(Change.Add("things-light test (safe to delete)")))
         try {
             fun task(): Task = snapshot().tasks.singleOrNull { it.uuid == id } ?: fail("the test to-do isn't in the rebuilt account")
             assertEquals("inbox", task().list)
 
             val notes = "line one\nline two — ünïcode ✓ and emoji 🎉"
-            post(op(OpKind.UPDATE, task = id, title = "things-light test, edited (safe to delete)", notes = notes, whenValue = "evening"))
+            send(Change.Edit(id, title = "things-light test, edited (safe to delete)", notes = notes, whenValue = "evening"))
             task().let {
                 assertEquals("things-light test, edited (safe to delete)", it.title)
                 assertEquals(notes, it.notes)
@@ -199,80 +193,76 @@ class RealCloudTest {
                 assertTrue(it.evening)
             }
 
-            post(op(OpKind.CHECKLIST, task = id, action = ChecklistAction.ADD, title = "a"))
-            post(op(OpKind.CHECKLIST, task = id, action = ChecklistAction.ADD, title = "b"))
+            send(Change.AddChecklistItem(id, "a"))
+            send(Change.AddChecklistItem(id, "b"))
             val (a, b) = task().checklist.also { assertEquals(listOf("a", "b"), it.map { i -> i.title }) }
-            post(op(OpKind.CHECK, task = id, item = a.uuid, itemTitle = "a", itemIndex = 0, done = true))
-            post(op(OpKind.CHECKLIST, task = id, action = ChecklistAction.RENAME, item = b.uuid, itemTitle = "b", itemIndex = 1, title = "b2"))
+            send(Change.Tick(id, a.uuid, "a", 0, true))
+            send(Change.RenameChecklistItem(id, b.uuid, "b", 1, "b2"))
             assertEquals(listOf("a" to true, "b2" to false), task().checklist.map { it.title to it.done })
-            post(op(OpKind.CHECKLIST, task = id, action = ChecklistAction.DELETE, item = a.uuid, itemTitle = "a", itemIndex = 0))
+            send(Change.DeleteChecklistItem(id, a.uuid, "a", 0))
             assertEquals(listOf("b2"), task().checklist.map { it.title })
 
-            post(op(OpKind.UPDATE, task = id, whenValue = LocalDate.now().plusDays(9).toString()))
+            send(Change.Edit(id, whenValue = LocalDate.now().plusDays(9).toString()))
             task().let {
                 assertEquals("upcoming", it.list)
                 assertEquals(LocalDate.now().plusDays(9).toString(), it.startDate)
             }
             val due = LocalDate.now().plusDays(12).toString()
-            post(OpRequest(UUID.randomUUID().toString(), OpKind.UPDATE, task = id, deadline = due))
+            send(Change.Edit(id, deadline = due))
             assertEquals(due, task().deadline)
-            post(OpRequest(UUID.randomUUID().toString(), OpKind.UPDATE, task = id, deadline = ""))
+            send(Change.Edit(id, deadline = ""))
             assertNull(task().deadline)
-            post(OpRequest(UUID.randomUUID().toString(), OpKind.MOVE, positions = mapOf(id to 987_654), ordering = Ordering.LIST))
+            send(Change.Reorder(mapOf(id to 987_654), Ordering.LIST))
             assertEquals(987_654, task().index)
-            post(op(OpKind.UPDATE, task = id, notes = ""))
+            send(Change.Edit(id, notes = ""))
             assertEquals("", task().notes)
 
             // A test tag: added, put on the to-do, renamed, deleted (and so off the to-do).
-            val tagOp = OpRequest(UUID.randomUUID().toString(), OpKind.TAG, action = TagAction.ADD, title = "things-light test tag")
-            post(tagOp)
-            val tag = Ids.forOp(tagOp.id)
+            val tag = Ids.forOp(send(Change.AddTag("things-light test tag")))
             try {
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.UPDATE, task = id, tags = listOf(tag)))
+                send(Change.Edit(id, tags = listOf(tag)))
                 assertEquals(listOf("things-light test tag"), task().tags)
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.TAG, action = TagAction.RENAME, item = tag, title = "things-light test tag renamed"))
+                send(Change.RenameTag(tag, "things-light test tag renamed"))
                 assertEquals(listOf("things-light test tag renamed"), task().tags)
             } finally {
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.TAG, action = TagAction.DELETE, item = tag))
+                send(Change.DeleteTag(tag))
             }
             assertEquals(emptyList(), task().tags, "deleted: off the to-do")
-            assertNull(snapshot().tagList.firstOrNull { it.uuid == tag })
+            assertNull(snapshot().tags.firstOrNull { it.uuid == tag })
 
             // Into a project, then a test heading there (renamed), then This Evening; the heading deleted.
             val project = snapshot().projects.first()
-            post(OpRequest(UUID.randomUUID().toString(), OpKind.UPDATE, task = id, listId = project.uuid))
+            send(Change.Edit(id, moveTo = project.uuid))
             assertEquals(project.uuid, task().project)
-            val headingOp = OpRequest(UUID.randomUUID().toString(), OpKind.HEADING, action = HeadingAction.ADD, listId = project.uuid, title = "things-light test heading (safe to delete)")
-            post(headingOp)
-            val heading = Ids.forOp(headingOp.id)
+            val heading = Ids.forOp(send(Change.AddHeading(project.uuid, "things-light test heading (safe to delete)")))
             try {
                 assertEquals(project.uuid, snapshot().headings.single { it.uuid == heading }.project)
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.MOVE, task = id, positions = mapOf(id to 0), ordering = Ordering.LIST, section = heading))
+                send(Change.Reorder(mapOf(id to 0), Ordering.LIST, id, heading))
                 assertEquals(heading, task().heading)
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.HEADING, action = HeadingAction.RENAME, item = heading, title = "things-light test heading renamed (safe to delete)"))
+                send(Change.RenameHeading(heading, "things-light test heading renamed (safe to delete)"))
                 assertEquals("things-light test heading renamed (safe to delete)", task().headingTitle)
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.UPDATE, task = id, whenValue = "today"))
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.MOVE, task = id, positions = mapOf(id to 5), ordering = Ordering.TODAY, section = MoveTarget.EVENING))
+                send(Change.Edit(id, whenValue = "today"))
+                send(Change.Reorder(mapOf(id to 5), Ordering.TODAY, id, MoveTarget.EVENING))
                 assertTrue(task().evening)
             } finally {
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.HEADING, action = HeadingAction.DELETE, item = heading))
+                send(Change.DeleteHeading(heading))
             }
             assertNull(snapshot().headings.firstOrNull { it.uuid == heading }, "heading deleted")
             assertEquals(project.uuid to null, task().let { it.project to it.heading }, "out from under the deleted heading, still in the project")
 
             // To an area, then the Inbox (unscheduled).
             snapshot().areas.firstOrNull()?.let { area ->
-                post(OpRequest(UUID.randomUUID().toString(), OpKind.UPDATE, task = id, listId = area.uuid))
+                send(Change.Edit(id, moveTo = area.uuid))
                 assertEquals(area.uuid to null, task().let { it.area to it.project })
             }
-            post(OpRequest(UUID.randomUUID().toString(), OpKind.UPDATE, task = id, listId = OpKind.INBOX))
+            send(Change.Edit(id, moveTo = Change.INBOX))
             assertEquals("inbox" to null, task().let { it.list to it.startDate })
 
             // Delete: to the Trash.
-            post(OpRequest(UUID.randomUUID().toString(), OpKind.TRASH, task = id))
+            send(Change.Trash(id))
             assertNull(snapshot().tasks.singleOrNull { it.uuid == id }, "deleted: no longer shown")
         } finally {
-            post(op(OpKind.COMPLETE, task = id))
+            send(Change.Complete(id))
         }
         assertNull(snapshot().tasks.singleOrNull { it.uuid == id }, "completed: no longer open")
     }

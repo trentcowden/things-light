@@ -9,7 +9,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Seals secrets (the relay token) before they're written to disk. */
+/** Seals secrets (the Things Cloud password and history key) before they're written to disk. */
 interface TokenCipher {
     fun seal(plain: String): String
 
@@ -22,7 +22,10 @@ interface TokenCipher {
  * authenticator example: the key never leaves secure hardware, so a copy of
  * the tool's files alone doesn't reveal the token.
  */
-class KeystoreTokenCipher(private val alias: String = "things_relay_token") : TokenCipher {
+class KeystoreTokenCipher(
+    /** The Keystore key's name. It's from the relay days; renaming it would make what's already sealed unreadable. */
+    private val alias: String = "things_relay_token",
+) : TokenCipher {
     override fun seal(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())

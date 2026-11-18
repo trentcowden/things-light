@@ -1,15 +1,11 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.OfflineException
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.OpStatus
-import com.trentcowden.things.api.RejectedException
-import com.trentcowden.things.api.Relay
-import com.trentcowden.things.api.RelayState
-import com.trentcowden.things.api.RemoteOp
-import com.trentcowden.things.api.Snapshot
-import com.trentcowden.things.api.Task
-import com.trentcowden.things.api.UndoResult
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.OfflineException
+import com.trentcowden.things.model.RejectedException
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Task
+import com.trentcowden.things.sync.Backend
 import com.trentcowden.things.storage.CachedState
 import com.trentcowden.things.storage.LocalQueue
 import com.trentcowden.things.storage.SyncStore
@@ -54,70 +50,39 @@ fun task(uuid: String, title: String = uuid, list: String = "today", order: Int 
     Task(uuid = uuid, title = title, list = list, order = order, evening = evening, projectTitle = project)
 
 /**
- * In-memory relay with server.ts's rules, plus a "Mac" that applies ops and
- * pushes snapshots. Timestamps come from [clock], so ordering is deterministic.
+ * Stand-in for Things Cloud: holds the account as [snapshot] (tests set what it would show),
+ * records every change that reaches it, and can be [offline], refuse changes, or lose a reply.
  */
-class FakeRelay(private val clock: TestClock) : Relay {
-    private data class Row(val seq: Int, val op: RemoteOp, val settledAt: Long? = null)
-
-    private val rows = LinkedHashMap<String, Row>()
-    private var seq = 0
-    var snapshot: Snapshot? = Snapshot(tasks = emptyList())
-    private var snapshotAt = 0L
-    var macLastSeen: String? = null
-
+class FakeBackend : Backend {
+    var snapshot = Snapshot()
     var offline = false
-    /** The next post reaches the relay but the reply is lost. */
-    var dropNextReply = false
-    val posted = mutableListOf<String>()
-    val deleted = mutableListOf<String>()
 
-    override suspend fun state(): RelayState {
-        if (offline) throw OfflineException(IOException("offline"))
-        val ops = rows.values.filter {
-            it.op.status == OpStatus.PENDING || (it.settledAt != null && it.settledAt > snapshotAt)
-        }.sortedBy { it.seq }.map { it.op }
-        return RelayState(snapshot, null, macLastSeen, ops)
+    /** The next send reaches the account, but its reply is lost. */
+    var dropNextReply = false
+
+    /** Refuses a change with this message (null: takes it). */
+    var refuse: (Change) -> String? = { null }
+
+    /** Every change that reached the account (op id → change), in order; a resend appears twice. */
+    val sent = mutableListOf<Pair<String, Change>>()
+
+    fun push(vararg tasks: Task) {
+        snapshot = snapshot.copy(tasks = tasks.toList())
     }
 
-    override suspend fun post(op: OpRequest): RemoteOp {
+    override suspend fun snapshot(): Snapshot {
         if (offline) throw OfflineException(IOException("offline"))
-        if (op.kind == "add" && op.title.isNullOrBlank()) throw RejectedException("title is required (max 500 chars)")
-        posted += op.id
-        val existing = rows[op.id]
-        val result = existing?.op ?: RemoteOp(
-            id = op.id, kind = op.kind, title = op.title, whenValue = op.whenValue, listId = op.listId, task = op.task,
-            notes = op.notes, item = op.item, itemTitle = op.itemTitle, itemIndex = op.itemIndex, done = op.done, action = op.action,
-        ).also { rows[op.id] = Row(++seq, it) }
+        return snapshot
+    }
+
+    override suspend fun send(id: String, change: Change) {
+        if (offline) throw OfflineException(IOException("offline"))
+        refuse(change)?.let { throw RejectedException(it) }
+        sent += id to change
         if (dropNextReply) {
             dropNextReply = false
             throw OfflineException(IOException("reply lost"))
         }
-        return result
-    }
-
-    override suspend fun undo(id: String): UndoResult {
-        if (offline) throw OfflineException(IOException("offline"))
-        val row = rows[id] ?: return UndoResult.NotFound
-        if (row.op.status != OpStatus.PENDING) return UndoResult.AlreadySettled(row.op.status)
-        rows.remove(id)
-        deleted += id
-        return UndoResult.Deleted
-    }
-
-    fun op(id: String) = rows[id]?.op
-    fun pendingIds() = rows.values.filter { it.op.status == OpStatus.PENDING }.map { it.op.id }
-
-    /** The Mac settles an op. */
-    fun settle(id: String, status: String = OpStatus.APPLIED, thingsId: String? = null, error: String? = null) {
-        val row = rows.getValue(id)
-        rows[id] = row.copy(op = row.op.copy(status = status, thingsId = thingsId, error = error), settledAt = clock())
-    }
-
-    /** The Mac pushes a snapshot. */
-    fun push(tasks: List<Task>) {
-        snapshot = Snapshot(generatedAt = "now", tasks = tasks)
-        snapshotAt = clock()
     }
 }
 
@@ -131,7 +96,7 @@ fun <T> slowly(block: () -> T): T {
     repeat(8) {
         try {
             return block()
-        } catch (e: com.trentcowden.things.api.SlowDownException) {
+        } catch (e: com.trentcowden.things.model.SlowDownException) {
             println("Things Cloud asked to slow down; trying again in ${wait / 1000}s")
             Thread.sleep(wait)
             wait = (wait * 2).coerceAtMost(30_000)

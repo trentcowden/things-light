@@ -1,11 +1,10 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.Area
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Project
-import com.trentcowden.things.api.Snapshot
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Area
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Project
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Task
 import com.trentcowden.things.cloud.CloudObject
 import com.trentcowden.things.cloud.Writes
 import com.trentcowden.things.cloud.buildSnapshot
@@ -106,8 +105,8 @@ class DeadlinesTest {
     }
 
     private fun write(task: String, deadline: String? = null, whenValue: String? = null): JsonObject {
-        val op = OpRequest(id = "2f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.UPDATE, task = task, whenValue = whenValue, deadline = deadline)
-        return Writes(objects, DAY, 5.0).itemsFor(op)!!.getValue(task).getValue("p").jsonObject
+        val change = Change.Edit(task, whenValue = whenValue, deadline = deadline)
+        return Writes(objects, DAY, 5.0).itemsFor("2f1c5a8e-1b2c-4d5e-8f90-123456789abc", change)!!.getValue(task).getValue("p").jsonObject
     }
 
     @Test

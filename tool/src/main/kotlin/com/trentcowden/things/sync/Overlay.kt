@@ -1,33 +1,29 @@
 package com.trentcowden.things.sync
 
-import com.trentcowden.things.api.ChecklistAction
-import com.trentcowden.things.api.ChecklistItem
-import com.trentcowden.things.api.Heading
-import com.trentcowden.things.api.HeadingAction
-import com.trentcowden.things.api.Tag
-import com.trentcowden.things.api.TagAction
 import com.trentcowden.things.cloud.Ids
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.MoveTarget
-import com.trentcowden.things.api.OpStatus
-import com.trentcowden.things.api.Ordering
-import com.trentcowden.things.api.RelayState
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.ChecklistItem
+import com.trentcowden.things.model.Heading
+import com.trentcowden.things.model.MoveTarget
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Tag
+import com.trentcowden.things.model.Task
 import com.trentcowden.things.storage.LocalQueue
 import java.time.LocalDate
 
-/** A to-do as the tool shows it: the snapshot with the phone's changes applied. */
+/** A to-do as the tool shows it: the account's, with the phone's changes applied. */
 data class TodoItem(
-    /** Things uuid, or "op:<id>" for one added here that hasn't synced yet. */
+    /** Its Things id (also for one added here and not sent yet: see [Change]). */
     val key: String,
     val task: Task,
     /** Completed here; not yet in a fetched state. */
     val done: Boolean = false,
-    /** Added or reopened here, not in a fetched state yet. */
-    val waiting: Boolean = false,
+    /** Added here and not in a fetched state yet: shown last, and not moved, until Things has it. */
+    val added: Boolean = false,
 )
 
-/** A change Things Cloud refused, shown so nothing vanishes silently. */
+/** A change Things refused, shown so nothing vanishes silently. */
 data class Failure(val id: String, val description: String, val error: String)
 
 data class Overlaid(
@@ -36,95 +32,10 @@ data class Overlaid(
     val headings: List<Heading> = emptyList(),
     /** Every tag, in order, with the phone's changes. */
     val tags: List<Tag> = emptyList(),
-    /** "op:<add id>" → the Things uuid it became, where known. */
-    val aliases: Map<String, String> = emptyMap(),
-    val failures: List<Failure>,
-    /** Changes not yet applied in Things (unsent or pending). */
-    val waiting: Int,
+    val failures: List<Failure> = emptyList(),
+    /** Changes not yet sent. */
+    val waiting: Int = 0,
 )
-
-/** [key] as the overlay names it: "op:<add id>" becomes the Things uuid once known. */
-fun Overlaid.canonical(key: String): String = aliases[key] ?: key
-
-/** Every known "op:<add id>" → Things uuid, from the queue's aliases and any op that reports one. */
-fun aliasesOf(state: RelayState?, queue: LocalQueue): Map<String, String> {
-    val out = HashMap<String, String>()
-    queue.aliases.forEach { (id, uuid) -> out["op:$id"] = uuid }
-    state?.ops?.forEach { if (it.kind == OpKind.ADD && it.thingsId != null) out["op:${it.id}"] = it.thingsId }
-    queue.ops.forEach { if (it.kind == OpKind.ADD && it.thingsId != null) out["op:${it.id}"] = it.thingsId }
-    return out
-}
-
-/** Where an op stands, merged from the local queue and the relay. */
-internal enum class Stage { UNSENT, PENDING, APPLIED, SKIPPED, FAILED }
-
-/** One op as the overlay sees it, from the phone's queue or (if it isn't there) the relay. */
-internal data class EffectiveOp(
-    val id: String,
-    val kind: String,
-    val stage: Stage,
-    val title: String? = null,
-    val whenValue: String? = null,
-    val listId: String? = null,
-    val listTitle: String? = null,
-    val task: String? = null,
-    val taskCopy: Task? = null,
-    val notes: String? = null,
-    val thingsId: String? = null,
-    val error: String? = null,
-    val item: String? = null,
-    val itemTitle: String? = null,
-    val itemIndex: Int? = null,
-    val done: Boolean? = null,
-    val action: String? = null,
-    val deadline: String? = null,
-    val tags: List<String>? = null,
-    val positions: Map<String, Int>? = null,
-    val ordering: String? = null,
-    val section: String? = null,
-) {
-    /** Still changes what's shown: not failed, skipped or undone. */
-    val active get() = stage == Stage.UNSENT || stage == Stage.PENDING || stage == Stage.APPLIED
-}
-
-private fun stageOf(status: String) = when (status) {
-    OpStatus.APPLIED -> Stage.APPLIED
-    OpStatus.SKIPPED -> Stage.SKIPPED
-    OpStatus.FAILED -> Stage.FAILED
-    else -> Stage.PENDING
-}
-
-/**
- * Every op that may affect what's shown, oldest first: ops only the relay knows
- * (e.g. made before the phone's queue was cleared), then the phone's own. The
- * phone's copy wins for ops in both, since it knows about undos the relay
- * hasn't heard of yet.
- */
-internal fun effectiveOps(state: RelayState?, queue: LocalQueue): List<EffectiveOp> {
-    val localIds = queue.ops.mapTo(HashSet()) { it.id }
-    val remote = state?.ops.orEmpty()
-        .filter { it.id !in localIds && it.id !in queue.ignored }
-        .map {
-            EffectiveOp(
-                id = it.id, kind = it.kind, stage = stageOf(it.status), title = it.title,
-                whenValue = it.whenValue, listId = it.listId, task = it.task, notes = it.notes,
-                thingsId = it.thingsId, error = it.error,
-                item = it.item, itemTitle = it.itemTitle, itemIndex = it.itemIndex, done = it.done, action = it.action,
-                deadline = it.deadline,
-            )
-        }
-    val local = queue.ops.filter { !it.cancelled }.map {
-        EffectiveOp(
-            id = it.id, kind = it.kind,
-            stage = if (it.sent) stageOf(it.status) else if (it.rejected) Stage.FAILED else Stage.UNSENT,
-            title = it.title, whenValue = it.whenValue, listId = it.listId, listTitle = it.listTitle,
-            task = it.task, taskCopy = it.taskCopy, notes = it.notes, thingsId = it.thingsId, error = it.error,
-            item = it.item, itemTitle = it.itemTitle, itemIndex = it.itemIndex, done = it.done, action = it.action,
-            deadline = it.deadline, tags = it.tags, positions = it.positions, ordering = it.ordering, section = it.section,
-        )
-    }
-    return remote + local
-}
 
 /**
  * Where checklist item [uuid] is in [list]: by uuid, else (Things gives every item a
@@ -135,15 +46,13 @@ fun findChecklistItem(list: List<ChecklistItem>, uuid: String?, title: String?, 
     return list.indices.filter { list[it].title == title }.minByOrNull { kotlin.math.abs(it - (index ?: 0)) } ?: -1
 }
 
-/** Room left below the last heading for a new one. */
-private const val HEADING_GAP = 512
+/** Room left after the last heading (or tag) for a new one; Writes uses the same. */
+private const val GAP = 512
 
 /** The heading just above [h] in its project (by position), or null if it's the first: where its to-dos go when it's deleted. */
 fun headingAbove(headings: Collection<Heading>, h: Heading): Heading? =
-    headings.filter { it.project == h.project && it.uuid != h.uuid && (it.index to it.uuid) < (h.index to h.uuid) }
+    headings.filter { it.project == h.project && it.uuid != h.uuid && compareValuesBy(it, h, { x -> x.index }, { x -> x.uuid }) < 0 }
         .maxWithOrNull(compareBy({ it.index }, { it.uuid }))
-
-private operator fun Pair<Int, String>.compareTo(other: Pair<Int, String>) = compareValuesBy(this, other, { it.first }, { it.second })
 
 /** Sorts after everything Things has ordered, in the order they were added. */
 private const val ADDED_ORDER = 1_000_000
@@ -164,13 +73,13 @@ internal fun rescheduled(t: Task, whenValue: String, today: LocalDate): Task {
 }
 
 /**
- * [t] moved to project or area [to] (titled [title]), or the Inbox ([OpKind.INBOX]), as Things
+ * [t] moved to project or area [to] (titled [title]), or the Inbox ([Change.INBOX]), as Things
  * does: out from under any heading; from the Inbox, to Anytime; to the Inbox, unscheduled.
  */
 internal fun movedTo(t: Task, to: String, title: String?, isArea: Boolean): Task {
     val moved = t.copy(heading = null, headingTitle = null, headingIndex = null, project = null, projectTitle = null, area = null, areaTitle = null)
     return when {
-        to == OpKind.INBOX -> moved.copy(list = "inbox", startDate = null, evening = false)
+        to == Change.INBOX -> moved.copy(list = "inbox", startDate = null, evening = false)
         isArea -> moved.copy(area = to, areaTitle = title, list = if (t.list == "inbox") "anytime" else t.list)
         else -> moved.copy(project = to, projectTitle = title, list = if (t.list == "inbox") "anytime" else t.list)
     }
@@ -189,216 +98,163 @@ internal fun withDeadline(t: Task, deadline: String?, today: LocalDate): Task {
     }
 }
 
-/** The snapshot with every active op applied, plus failures and the waiting count. */
-fun overlay(state: RelayState?, queue: LocalQueue, today: LocalDate = LocalDate.now()): Overlaid {
-    val ops = effectiveOps(state, queue)
-    val snapshot = state?.snapshot
+/** The account as fetched ([snapshot]) with every queued change applied, plus refused changes and the waiting count. */
+fun overlay(snapshot: Snapshot?, queue: LocalQueue, today: LocalDate = LocalDate.now()): Overlaid {
     val items = LinkedHashMap<String, TodoItem>()
     snapshot?.tasks?.forEach { items[it.uuid] = TodoItem(it.uuid, it) }
     val projectTitles = snapshot?.projects?.associate { it.uuid to it.title }.orEmpty()
     val areaTitles = snapshot?.areas?.associate { it.uuid to it.title }.orEmpty()
     val headings = LinkedHashMap<String, Heading>().apply { snapshot?.headings?.forEach { put(it.uuid, it) } }
-    val tags = LinkedHashMap<String, Tag>().apply { snapshot?.tagList?.forEach { put(it.uuid, it) } }
+    val tags = LinkedHashMap<String, Tag>().apply { snapshot?.tags?.forEach { put(it.uuid, it) } }
 
-    // "op:<add id>" → the key that to-do is shown under.
-    val aliases = aliasesOf(state, queue)
-    fun resolve(task: String?): String? = task?.let { aliases[it] ?: it }
+    /** Applies [edit] to to-do [key], if it's shown. */
+    fun edit(key: String, edit: (TodoItem) -> TodoItem) {
+        items[key]?.let { items[key] = edit(it) }
+    }
+
+    fun editTask(key: String, edit: (Task) -> Task) = edit(key) { it.copy(task = edit(it.task)) }
 
     var added = 0
-    for (op in ops) {
-        if (!op.active) continue
-        when (op.kind) {
-            OpKind.ADD -> {
-                val key = resolve("op:${op.id}")!!
-                if (key in items) continue // the snapshot has it now
-                val list = when {
-                    op.whenValue == "today" || op.whenValue == "evening" -> "today"
-                    op.listId != null -> "anytime"
-                    else -> "inbox"
-                }
+    for (op in queue.ops) {
+        if (op.failed) continue
+        when (val c = op.change) {
+            is Change.Add -> {
+                val key = Ids.forOp(op.id)
+                if (key in items) continue // the account has it now
+                val inArea = c.list != null && c.list in areaTitles
                 items[key] = TodoItem(
                     key = key,
                     task = Task(
                         uuid = key,
-                        title = op.title.orEmpty(),
-                        list = list,
-                        order = ADDED_ORDER + added++,
-                        evening = op.whenValue == "evening",
-                        // list_id is a project or an area.
-                        project = op.listId?.takeIf { it !in areaTitles },
-                        projectTitle = op.listId?.takeIf { it !in areaTitles }?.let { op.listTitle ?: projectTitles[it] },
-                        area = op.listId?.takeIf { it in areaTitles },
-                        areaTitle = op.listId?.let { areaTitles[it] },
-                    ),
-                    waiting = true,
-                )
-            }
-            OpKind.TAG -> when (op.action) {
-                TagAction.ADD -> Ids.forOp(op.id).let { id ->
-                    if (id !in tags) tags[id] = Tag(id, op.title.orEmpty(), null, (tags.values.maxOfOrNull { it.index } ?: 0) + 512)
-                }
-                TagAction.RENAME -> op.item?.let { id -> tags[id]?.let { tags[id] = it.copy(title = op.title.orEmpty()) } }
-                TagAction.DELETE -> op.item?.let { id ->
-                    tags.remove(id)
-                    items.replaceAll { _, item ->
-                        if (id !in item.task.tagIds) item else item.copy(task = item.task.copy(tagIds = item.task.tagIds - id))
-                    }
-                }
-            }
-            OpKind.TRASH -> {
-                val key = resolve(op.task) ?: continue
-                items.remove(key)
-            }
-            OpKind.COMPLETE -> {
-                val key = resolve(op.task) ?: continue
-                items[key]?.let { items[key] = it.copy(done = true) }
-            }
-            OpKind.UPDATE -> {
-                val key = resolve(op.task) ?: continue
-                val existing = items[key] ?: continue
-                var t = existing.task
-                op.title?.let { t = t.copy(title = it) }
-                op.notes?.let { t = t.copy(notes = it) }
-                op.whenValue?.let { t = rescheduled(t, it, today) }
-                op.deadline?.let { t = withDeadline(t, it.ifEmpty { null }, today) }
-                op.tags?.let { ids -> t = t.copy(tagIds = ids.filter { it in tags }) }
-                op.listId?.let { to ->
-                    t = movedTo(t, to, op.listTitle ?: projectTitles[to] ?: areaTitles[to], isArea = to in areaTitles)
-                }
-                items[key] = existing.copy(task = t)
-            }
-            OpKind.CHECK -> {
-                val key = resolve(op.task) ?: continue
-                val existing = items[key] ?: continue
-                val list = existing.task.checklist
-                val i = findChecklistItem(list, op.item, op.itemTitle, op.itemIndex)
-                if (i < 0 || op.done == null) continue
-                val ticked = list.toMutableList().also { it[i] = it[i].copy(done = op.done) }
-                items[key] = existing.copy(task = existing.task.copy(checklist = ticked))
-            }
-            OpKind.CHECKLIST -> {
-                val key = resolve(op.task) ?: continue
-                val existing = items[key] ?: continue
-                val list = existing.task.checklist.toMutableList()
-                if (op.action == ChecklistAction.ADD) {
-                    // Named "op:<id>" until a fetched state has it.
-                    list += ChecklistItem("op:${op.id}", op.title.orEmpty())
-                } else {
-                    val i = findChecklistItem(list, op.item, op.itemTitle, op.itemIndex)
-                    if (i < 0) continue
-                    when (op.action) {
-                        ChecklistAction.RENAME -> list[i] = list[i].copy(title = op.title.orEmpty())
-                        ChecklistAction.DELETE -> list.removeAt(i)
-                    }
-                }
-                items[key] = existing.copy(task = existing.task.copy(checklist = list))
-            }
-            OpKind.MOVE -> {
-                val key = resolve(op.task)
-                val existing = key?.let { items[it] }
-                if (op.section != null && existing != null) {
-                    val t = existing.task
-                    items[key] = existing.copy(
-                        task = if (op.ordering == Ordering.TODAY) {
-                            rescheduled(t, if (op.section == MoveTarget.EVENING) "evening" else "today", today)
-                        } else {
-                            val h = headings[op.section]
-                            t.copy(heading = h?.uuid, headingTitle = h?.title, headingIndex = h?.index)
+                        title = c.title,
+                        list = when {
+                            c.today -> "today"
+                            c.list != null -> "anytime"
+                            else -> "inbox"
                         },
-                    )
-                }
-                op.positions?.forEach { (ref, position) ->
-                val key = resolve(ref) ?: return@forEach
-                headings[key]?.let { h -> headings[key] = h.copy(index = position); return@forEach }
-                val existing = items[key] ?: return@forEach
-                items[key] = existing.copy(
-                    task = if (op.ordering == Ordering.TODAY) existing.task.copy(order = position)
-                    else existing.task.copy(index = position),
+                        order = ADDED_ORDER + added++,
+                        project = c.list.takeIf { !inArea },
+                        projectTitle = c.list.takeIf { !inArea }?.let { c.listTitle ?: projectTitles[it] },
+                        area = c.list.takeIf { inArea },
+                        areaTitle = c.list?.let { areaTitles[it] },
+                    ),
+                    added = true,
                 )
             }
+            is Change.Complete -> edit(c.task) { it.copy(done = true) }
+            is Change.Reopen -> when {
+                c.task in items -> edit(c.task) { it.copy(done = false) }
+                // Completed in Things already and gone from the account: show the copy.
+                c.copy != null -> items[c.task] = TodoItem(c.task, c.copy)
             }
-            OpKind.HEADING -> when (op.action) {
-                HeadingAction.ADD -> {
-                    val id = Ids.forOp(op.id)
-                    val project = op.listId ?: continue
-                    if (id !in headings) {
-                        val last = headings.values.filter { it.project == project }.maxOfOrNull { it.index }
-                        headings[id] = Heading(id, op.title.orEmpty(), project, (last ?: 0) + HEADING_GAP)
+            is Change.Edit -> editTask(c.task) { t0 ->
+                var t = t0
+                c.title?.let { t = t.copy(title = it) }
+                c.notes?.let { t = t.copy(notes = it) }
+                c.whenValue?.let { t = rescheduled(t, it, today) }
+                c.deadline?.let { t = withDeadline(t, it.ifEmpty { null }, today) }
+                c.tags?.let { ids -> t = t.copy(tagIds = ids.filter { it in tags }) }
+                c.moveTo?.let { to -> t = movedTo(t, to, c.moveToTitle ?: projectTitles[to] ?: areaTitles[to], isArea = to in areaTitles) }
+                t
+            }
+            is Change.Trash -> items.remove(c.task)
+            is Change.Reorder -> {
+                if (c.section != null && c.task != null) {
+                    editTask(c.task) { t ->
+                        if (c.ordering == Ordering.TODAY) {
+                            rescheduled(t, if (c.section == MoveTarget.EVENING) "evening" else "today", today)
+                        } else {
+                            val h = headings[c.section]
+                            t.copy(heading = h?.uuid, headingTitle = h?.title, headingIndex = h?.index)
+                        }
                     }
                 }
-                HeadingAction.RENAME -> op.item?.let { h -> headings[h]?.let { headings[h] = it.copy(title = op.title.orEmpty()) } }
-                HeadingAction.DELETE -> {
-                    val h = op.item?.let { headings.remove(it) } ?: continue
-                    // Its to-dos go to the heading above, or out from under any, as Things does.
-                    val above = headingAbove(headings.values, h)
-                    items.replaceAll { _, item ->
-                        if (item.task.heading != h.uuid) item
-                        else item.copy(task = item.task.copy(heading = above?.uuid, headingTitle = above?.title, headingIndex = above?.index))
-                    }
+                c.positions.forEach { (key, position) ->
+                    headings[key]?.let { headings[key] = it.copy(index = position) }
+                    editTask(key) { t -> if (c.ordering == Ordering.TODAY) t.copy(order = position) else t.copy(index = position) }
                 }
             }
-            OpKind.UNCOMPLETE -> {
-                val key = resolve(op.task) ?: continue
-                val existing = items[key]
-                when {
-                    existing != null -> items[key] = existing.copy(done = false)
-                    // Completed in Things already and gone from the snapshot: show the copy.
-                    op.taskCopy != null -> items[key] = TodoItem(key, op.taskCopy, waiting = true)
+            is Change.Tick -> editTask(c.task) { t ->
+                val i = findChecklistItem(t.checklist, c.item, c.itemTitle, c.itemIndex)
+                if (i < 0) t else t.copy(checklist = t.checklist.toMutableList().also { it[i] = it[i].copy(done = c.done) })
+            }
+            // Named by its op's id until a fetched state has it under its Things id.
+            is Change.AddChecklistItem -> editTask(c.task) { t -> t.copy(checklist = t.checklist + ChecklistItem(Ids.forOp(op.id), c.title)) }
+            is Change.RenameChecklistItem -> editTask(c.task) { t ->
+                val i = findChecklistItem(t.checklist, c.item, c.itemTitle, c.itemIndex)
+                if (i < 0) t else t.copy(checklist = t.checklist.toMutableList().also { it[i] = it[i].copy(title = c.title) })
+            }
+            is Change.DeleteChecklistItem -> editTask(c.task) { t ->
+                val i = findChecklistItem(t.checklist, c.item, c.itemTitle, c.itemIndex)
+                if (i < 0) t else t.copy(checklist = t.checklist.toMutableList().also { it.removeAt(i) })
+            }
+            is Change.AddHeading -> {
+                val id = Ids.forOp(op.id)
+                if (id !in headings) {
+                    val last = headings.values.filter { it.project == c.project }.maxOfOrNull { it.index }
+                    headings[id] = Heading(id, c.title, c.project, (last ?: 0) + GAP)
+                }
+            }
+            is Change.RenameHeading -> headings[c.heading]?.let { headings[c.heading] = it.copy(title = c.title) }
+            is Change.DeleteHeading -> {
+                val h = headings.remove(c.heading) ?: continue
+                // Its to-dos go to the heading above, or out from under any, as Things does.
+                val above = headingAbove(headings.values, h)
+                items.replaceAll { _, item ->
+                    if (item.task.heading != h.uuid) item
+                    else item.copy(task = item.task.copy(heading = above?.uuid, headingTitle = above?.title, headingIndex = above?.index))
+                }
+            }
+            is Change.AddTag -> Ids.forOp(op.id).let { id ->
+                if (id !in tags) tags[id] = Tag(id, c.title, null, (tags.values.maxOfOrNull { it.index } ?: 0) + GAP)
+            }
+            is Change.RenameTag -> tags[c.tag]?.let { tags[c.tag] = it.copy(title = c.title) }
+            is Change.DeleteTag -> {
+                tags.remove(c.tag)
+                items.replaceAll { _, item ->
+                    if (c.tag !in item.task.tagIds) item else item.copy(task = item.task.copy(tagIds = item.task.tagIds - c.tag))
                 }
             }
         }
     }
 
-    val titles = ops.filter { it.kind == OpKind.ADD }.associate { resolve("op:${it.id}") to it.title }
-    fun titleOf(op: EffectiveOp): String? {
-        val key = resolve(op.task)
-        return op.taskCopy?.title ?: items[key]?.task?.title ?: titles[key]
-    }
-    val failures = ops.filter { it.stage == Stage.FAILED }.map { op ->
-        val what = when (op.kind) {
-            OpKind.ADD -> "Add"
-            OpKind.COMPLETE -> "Complete"
-            OpKind.UNCOMPLETE -> "Reopen"
-            OpKind.UPDATE -> "Edit"
-            OpKind.MOVE -> "Move"
-            OpKind.TRASH -> "Delete"
-            OpKind.TAG -> when (op.action) {
-                TagAction.ADD -> "Add tag"
-                TagAction.RENAME -> "Rename tag"
-                else -> "Delete tag"
-            }
-            OpKind.HEADING -> when (op.action) {
-                HeadingAction.ADD -> "Add heading"
-                HeadingAction.RENAME -> "Rename heading"
-                else -> "Delete heading"
-            }
-            OpKind.CHECK -> if (op.done == false) "Untick" else "Tick"
-            OpKind.CHECKLIST -> when (op.action) {
-                ChecklistAction.ADD -> "Add checklist item"
-                ChecklistAction.RENAME -> "Rename checklist item"
-                else -> "Delete checklist item"
-            }
-            else -> op.kind
-        }
-        val title = when (op.kind) {
-            OpKind.ADD -> op.title
-            OpKind.TAG -> op.title ?: op.item?.let { tags[it]?.title ?: snapshot?.tagList?.firstOrNull { t -> t.uuid == it }?.title }
-            OpKind.HEADING -> op.title ?: op.item?.let { headings[it]?.title ?: snapshot?.headings?.firstOrNull { h -> h.uuid == it }?.title }
-            OpKind.CHECK -> op.itemTitle
-            OpKind.CHECKLIST -> if (op.action == ChecklistAction.ADD) op.title else op.itemTitle
-            else -> titleOf(op)
-        }
-        Failure(op.id, if (title.isNullOrBlank()) "$what a to-do" else "$what “$title”", op.error ?: "Unknown error")
-    }
+    // Tag titles as they now stand (renamed, deleted, added).
+    items.replaceAll { _, item -> item.copy(task = item.task.copy(tags = item.task.tagIds.mapNotNull { tags[it]?.title })) }
 
-    // Undos not yet sent count too.
-    val waiting = ops.count { it.stage == Stage.UNSENT || it.stage == Stage.PENDING } +
-        queue.ops.count { it.cancelled }
-    // Tag titles as they now stand (renames, deletes, added ones). Snapshots from before tag ids keep their titles.
-    items.replaceAll { _, item ->
-        val t = item.task
-        if (t.tagIds.isEmpty() && t.tags.isNotEmpty() && snapshot?.tagList.isNullOrEmpty()) item
-        else item.copy(task = t.copy(tags = t.tagIds.mapNotNull { tags[it]?.title }))
+    val failures = queue.ops.filter { it.failed }.map { op ->
+        Failure(op.id, describe(op.change, items, headings, tags, snapshot), op.error.orEmpty())
     }
-    return Overlaid(items.values.toList(), headings.values.toList(), tags.values.toList(), aliases, failures, waiting)
+    return Overlaid(
+        items = items.values.toList(),
+        headings = headings.values.toList(),
+        tags = tags.values.toList(),
+        failures = failures,
+        waiting = queue.ops.count { !it.sent && !it.failed },
+    )
+}
+
+/** What a refused change was, for Problems: "Complete “Buy milk”". */
+private fun describe(c: Change, items: Map<String, TodoItem>, headings: Map<String, Heading>, tags: Map<String, Tag>, snapshot: Snapshot?): String {
+    fun todo(key: String?) = key?.let { k -> (items[k]?.task ?: snapshot?.tasks?.firstOrNull { it.uuid == k })?.title }
+    fun heading(id: String) = headings[id]?.title ?: snapshot?.headings?.firstOrNull { it.uuid == id }?.title
+    fun tag(id: String) = tags[id]?.title ?: snapshot?.tags?.firstOrNull { it.uuid == id }?.title
+    val (what, title) = when (c) {
+        is Change.Add -> "Add" to c.title
+        is Change.Complete -> "Complete" to (c.copy?.title ?: todo(c.task))
+        is Change.Reopen -> "Reopen" to (c.copy?.title ?: todo(c.task))
+        is Change.Edit -> "Edit" to todo(c.task)
+        is Change.Trash -> "Delete" to todo(c.task)
+        is Change.Reorder -> "Move" to todo(c.task ?: c.positions.keys.firstOrNull())
+        is Change.Tick -> (if (c.done) "Tick" else "Untick") to c.itemTitle
+        is Change.AddChecklistItem -> "Add checklist item" to c.title
+        is Change.RenameChecklistItem -> "Rename checklist item" to c.itemTitle
+        is Change.DeleteChecklistItem -> "Delete checklist item" to c.itemTitle
+        is Change.AddHeading -> "Add heading" to c.title
+        is Change.RenameHeading -> "Rename heading" to heading(c.heading)
+        is Change.DeleteHeading -> "Delete heading" to heading(c.heading)
+        is Change.AddTag -> "Add tag" to c.title
+        is Change.RenameTag -> "Rename tag" to tag(c.tag)
+        is Change.DeleteTag -> "Delete tag" to tag(c.tag)
+    }
+    return if (title.isNullOrBlank()) "$what a to-do" else "$what “$title”"
 }

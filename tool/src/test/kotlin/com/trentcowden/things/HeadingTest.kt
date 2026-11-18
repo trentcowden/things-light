@@ -1,11 +1,9 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.Heading
-import com.trentcowden.things.api.HeadingAction
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Ordering
-import com.trentcowden.things.api.RejectedException
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Heading
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.RejectedException
 import com.trentcowden.things.cloud.CloudObject
 import com.trentcowden.things.cloud.Ids
 import com.trentcowden.things.cloud.Writes
@@ -45,30 +43,27 @@ class HeadingTest {
         )
     }
 
-    private fun write(action: String, item: String? = null, title: String? = null, listId: String? = null) =
-        Writes(objects, today, 5.0).itemsFor(
-            OpRequest(id = "3f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.HEADING, action = action, item = item, title = title, listId = listId),
-        )
+    private fun write(change: Change) = Writes(objects, today, 5.0).itemsFor("3f1c5a8e-1b2c-4d5e-8f90-123456789abc", change)
 
     @Test
     fun `a new heading is written as Things writes one, below the others`() {
         val id = Ids.forOp("3f1c5a8e-1b2c-4d5e-8f90-123456789abc")
-        val p = write(HeadingAction.ADD, title = "Gamma", listId = "W")!!.getValue(id)
+        val p = write(Change.AddHeading("W", "Gamma"))!!.getValue(id)
         assertEquals("0", p["t"].toString())
         val fields = p["p"]!!.jsonObject
         assertEquals(34, fields.size, "every field Things writes for a new one")
         assertEquals(listOf("2", "\"Gamma\"", "[\"W\"]", "522", "1"), listOf("tp", "tt", "pr", "ix", "st").map { fields[it].toString() })
-        assertFailsWith<RejectedException> { write(HeadingAction.ADD, title = "x", listId = "nope") }
+        assertFailsWith<RejectedException> { write(Change.AddHeading("nope", "x")) }
     }
 
     @Test
     fun `renaming writes the title`() {
-        assertEquals("""{"t":1,"e":"Task7","p":{"tt":"Alpha 2","md":5.0}}""", write(HeadingAction.RENAME, item = "A", title = "Alpha 2")!!.getValue("A").toString())
+        assertEquals("""{"t":1,"e":"Task7","p":{"tt":"Alpha 2","md":5.0}}""", write(Change.RenameHeading("A", "Alpha 2"))!!.getValue("A").toString())
     }
 
     @Test
     fun `deleting a heading moves its to-dos, done ones too, into the heading above, as Things does`() {
-        val items = write(HeadingAction.DELETE, item = "B")!!
+        val items = write(Change.DeleteHeading("B"))!!
         assertEquals("""{"t":2,"e":"Task7","p":{}}""", items.getValue("B").toString())
         assertEquals("""{"t":1,"e":"Task7","p":{"agr":["A"],"md":5.0}}""", items.getValue("b1").toString())
         assertEquals(setOf("B", "b1"), items.keys)
@@ -76,10 +71,10 @@ class HeadingTest {
 
     @Test
     fun `deleting the first heading moves its to-dos out from under any, back into the project`() {
-        val items = write(HeadingAction.DELETE, item = "A")!!
+        val items = write(Change.DeleteHeading("A"))!!
         assertEquals(setOf("A", "a1", "a2"), items.keys)
         assertEquals("""{"t":1,"e":"Task7","p":{"agr":[],"pr":["W"],"md":5.0}}""", items.getValue("a2").toString())
-        assertNull(write(HeadingAction.DELETE, item = "gone"), "already gone: nothing to send")
+        assertNull(write(Change.DeleteHeading("gone")), "already gone: nothing to send")
     }
 
     @Test
@@ -96,11 +91,11 @@ class HeadingTest {
     @Test
     fun `heading changes show at once`() = runTest {
         val clock = TestClock()
-        val relay = FakeRelay(clock)
+        val backend = FakeBackend()
         val snapshot = buildSnapshot(objects, today)
-        relay.snapshot = snapshot
+        backend.snapshot = snapshot
         var ids = 0
-        val engine = SyncEngine(relay, MemoryStore(), clock = { clock() }, newId = { "00000000-0000-4000-8000-00000000000${++ids}" })
+        val engine = SyncEngine(backend, MemoryStore(), clock = { clock() }, newId = { "00000000-0000-4000-8000-00000000000${++ids}" })
         engine.sync()
         fun view() = engine.view.value.overlaid
         fun sections() = projectSections(view().items.filter { it.task.project == "W" }, view().headings.filter { it.project == "W" })
@@ -121,7 +116,7 @@ class HeadingTest {
 
     @Test
     fun `the to-dos' project is still known after their heading is deleted`() {
-        val after = HashMap(objects).also { replay(it, listOf(JsonObject(write(HeadingAction.DELETE, item = "A")!!))) }
+        val after = HashMap(objects).also { replay(it, listOf(JsonObject(write(Change.DeleteHeading("A"))!!))) }
         val tasks = buildSnapshot(after, today).tasks.associateBy { it.uuid }
         assertEquals("W" to null, tasks.getValue("a1").let { it.project to it.heading })
         assertEquals(listOf("Beta"), buildSnapshot(after, today).headings.map { it.title })

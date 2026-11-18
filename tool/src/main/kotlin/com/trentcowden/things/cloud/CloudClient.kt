@@ -1,10 +1,10 @@
 package com.trentcowden.things.cloud
 
-import com.trentcowden.things.api.OfflineException
-import com.trentcowden.things.api.RejectedException
-import com.trentcowden.things.api.RelayException
-import com.trentcowden.things.api.SlowDownException
-import com.trentcowden.things.api.UnauthorizedException
+import com.trentcowden.things.model.OfflineException
+import com.trentcowden.things.model.RejectedException
+import com.trentcowden.things.model.SyncException
+import com.trentcowden.things.model.SlowDownException
+import com.trentcowden.things.model.UnauthorizedException
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
@@ -70,7 +70,7 @@ class CloudClient(engine: HttpClientEngine = OkHttp.create()) {
         if (response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.NotFound) throw UnauthorizedException()
         check(response)
         val key = (json.parseToJsonElement(response.bodyAsText()).jsonObject["history-key"] as? JsonPrimitive)?.contentOrNull
-        return key ?: throw RelayException("Things Cloud sent no history for this account.")
+        return key ?: throw SyncException("Things Cloud sent no history for this account.")
     }
 
     /** History entries from [start] on (the server decides how many per page). */
@@ -132,7 +132,7 @@ class CloudClient(engine: HttpClientEngine = OkHttp.create()) {
 
     private fun check(response: HttpResponse) {
         slowDown(response)
-        if (!response.status.isSuccess()) throw RelayException("Things Cloud error ${response.status.value}")
+        if (!response.status.isSuccess()) throw SyncException("Things Cloud error ${response.status.value}")
     }
 
     /** Things Cloud limits how fast requests come in (reads too): the change stays queued and goes next sync. */

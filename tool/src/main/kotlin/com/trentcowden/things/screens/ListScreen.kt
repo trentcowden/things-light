@@ -52,15 +52,14 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
-import com.trentcowden.things.api.ListRef
-import com.trentcowden.things.api.Ordering
-import com.trentcowden.things.api.Snapshot
+import com.trentcowden.things.model.ListRef
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.Snapshot
 import com.trentcowden.things.storage.ConfigStore
 import com.trentcowden.things.sync.Section
 import com.trentcowden.things.sync.Sync
 import com.trentcowden.things.sync.SyncProblem
 import com.trentcowden.things.sync.TodoItem
-import com.trentcowden.things.sync.canonical
 import com.trentcowden.things.sync.detailLine
 import com.trentcowden.things.sync.homeProject
 import com.trentcowden.things.sync.ThingsList
@@ -110,9 +109,8 @@ class ProjectViewModel : LightViewModel<Unit>() {
     private var sendMoves: Job? = null
 
     /** Makes [move] (of to-do [key]). Sent after a pause, so a run of taps goes as one change. */
-    fun move(move: Move, key: String, ordering: String) {
-        val canonical = Sync.view.value.overlaid::canonical
-        Sync.engine.move(move.positions.mapKeys { canonical(it.key) }, ordering, task = canonical(key), section = move.section)
+    fun move(move: Move, key: String, ordering: Ordering) {
+        Sync.engine.move(move.positions, ordering, task = key, section = move.section)
         sendMoves?.cancel()
         sendMoves = viewModelScope.launch {
             delay(MOVE_PAUSE_MS)
@@ -130,10 +128,8 @@ class ProjectViewModel : LightViewModel<Unit>() {
     }
 
     fun toggle(item: TodoItem) {
-        // Name it by its Things id if it has one by now (it may have been added here).
-        val current = item.copy(key = Sync.view.value.overlaid.canonical(item.key))
-        kept.update { it - item.key + (current.key to current) }
-        Sync.engine.toggle(current)
+        kept.update { it + (item.key to item) }
+        Sync.engine.toggle(item)
         Sync.changed()
         // Every tap restarts the countdown. Undone rows are open again, so
         // dropping them from [kept] with the rest doesn't hide them.
@@ -201,7 +197,7 @@ class ProjectScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, Pr
         val showLater by viewModel.showLater.collectAsState()
         val editing by viewModel.editing.collectAsState()
         val selected by viewModel.selected.collectAsState()
-        val snapshot = view.cached?.state?.snapshot
+        val snapshot = view.cached?.snapshot
         // One of Things' lists (Inbox, Today…), or else a project.
         val thingsList = ThingsList.of(picked ?: ConfigStore.homeProject)
         val project = if (thingsList != null) {
@@ -210,7 +206,7 @@ class ProjectScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, Pr
             snapshot?.projects?.firstOrNull { it.uuid == picked } ?: homeProject(snapshot, ConfigStore.homeProject)
         }
         val title = thingsList?.title ?: project?.title?.trim()?.ifEmpty { "Untitled" } ?: "Things"
-        val all = visibleItems(view.overlaid.items, kept, view.overlaid::canonical)
+        val all = visibleItems(view.overlaid.items, kept)
         val projectHeadings = project?.let { p -> view.overlaid.headings.filter { it.project == p.uuid } }.orEmpty()
         val shown = when {
             snapshot == null -> emptyList()
@@ -397,7 +393,7 @@ class ProjectScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, Pr
     }
 
     private fun openTodo(item: TodoItem) {
-        navigateTo(screenFactory = { TodoScreen(it, Sync.view.value.overlaid.canonical(item.key)) })
+        navigateTo(screenFactory = { TodoScreen(it, item.key) })
     }
 
     /** A new heading, at the bottom of [project]; selected, so the arrows can move it into place. */
@@ -632,7 +628,7 @@ class MenuScreen(
     @Composable
     override fun Content() {
         val view by Sync.view.collectAsState()
-        val snapshot = view.cached?.state?.snapshot ?: Snapshot()
+        val snapshot = view.cached?.snapshot ?: Snapshot()
         val selected = current ?: ConfigStore.homeProject?.takeIf { ThingsList.of(it) != null } ?: homeProject(snapshot, ConfigStore.homeProject)?.uuid
         val (scroll, scrollHere) = rememberScrollToSelected()
         ScreenScaffold {
@@ -693,7 +689,7 @@ class ProjectPickerScreen(
             BackTopBar(title = title, onBack = { goBack() })
             LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp()), scrollState = scroll) {
                 ThingsLists(selected, scrollHere) { key -> goBack(key) }
-                ProjectTree(view.cached?.state?.snapshot ?: Snapshot(), selected, scrollHere, onPick = { uuid, _ -> goBack(uuid) })
+                ProjectTree(view.cached?.snapshot ?: Snapshot(), selected, scrollHere, onPick = { uuid, _ -> goBack(uuid) })
             }
         }
     }

@@ -1,13 +1,12 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.Heading
-import com.trentcowden.things.api.MoveTarget
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Ordering
-import com.trentcowden.things.api.RejectedException
-import com.trentcowden.things.api.Snapshot
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Heading
+import com.trentcowden.things.model.MoveTarget
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.RejectedException
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Task
 import com.trentcowden.things.cloud.CloudObject
 import com.trentcowden.things.cloud.Writes
 import com.trentcowden.things.cloud.buildSnapshot
@@ -104,11 +103,11 @@ class SectionMoveTest {
     @Test
     fun `a move into another section shows at once, and isn't merged with reorders`() = runTest {
         val clock = TestClock()
-        val relay = FakeRelay(clock)
-        relay.push(listOf(Task("a", list = "anytime", project = "P", index = 0), Task("b", list = "today", order = 3)))
-        relay.snapshot = relay.snapshot!!.copy(headings = headings)
+        val backend = FakeBackend()
+        backend.push(Task("a", list = "anytime", project = "P", index = 0), Task("b", list = "today", order = 3))
+        backend.snapshot = backend.snapshot.copy(headings = headings)
         var ids = 0
-        val engine = SyncEngine(relay, MemoryStore(), clock = { clock() }, newId = { "id${++ids}" })
+        val engine = SyncEngine(backend, MemoryStore(), clock = { clock() }, newId = { "id${++ids}" })
         engine.sync()
         engine.move(mapOf("a" to 7), Ordering.LIST, task = "a", section = "H3")
         engine.move(mapOf("a" to 8), Ordering.LIST)
@@ -138,10 +137,8 @@ class SectionMoveTest {
         )
     }
 
-    private fun write(task: String, section: String, position: Int, ordering: String = Ordering.LIST): JsonObject =
-        Writes(objects, TODAY, 5.0).itemsFor(
-            OpRequest(id = "1f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.MOVE, task = task, positions = mapOf(task to position), ordering = ordering, section = section),
-        )!!.getValue(task)
+    private fun write(task: String, section: String, position: Int, ordering: Ordering = Ordering.LIST): JsonObject =
+        Writes(objects, TODAY, 5.0).itemsFor("1f1c5a8e-1b2c-4d5e-8f90-123456789abc", Change.Reorder(mapOf(task to position), ordering, task, section))!!.getValue(task)
 
     @Test
     fun `into or out of a heading is written as Things does`() {

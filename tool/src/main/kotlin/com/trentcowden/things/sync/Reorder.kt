@@ -1,13 +1,13 @@
 package com.trentcowden.things.sync
 
-import com.trentcowden.things.api.Heading
-import com.trentcowden.things.api.Ordering
+import com.trentcowden.things.model.Heading
+import com.trentcowden.things.model.Ordering
 
 /** Room left between neighbours when renumbering, and beyond the ends when moving to one. */
 private const val GAP = 512
 
 /** A to-do's position in [ordering]: Things' ti in Today, else its ix. */
-fun position(item: TodoItem, ordering: String): Int =
+fun position(item: TodoItem, ordering: Ordering): Int =
     if (ordering == Ordering.TODAY) item.task.order else item.task.index ?: 0
 
 /**
@@ -16,7 +16,7 @@ fun position(item: TodoItem, ordering: String): Int =
  * their position). In a project, later ones (shown by date) can't be either.
  */
 fun movable(items: List<TodoItem>, inProject: Boolean): List<TodoItem> =
-    items.filter { !it.done && !(it.waiting && it.key.startsWith("op:")) && !(inProject && isLater(it.task)) }
+    items.filter { !it.done && !it.added && !(inProject && isLater(it.task)) }
 
 /**
  * New positions after moving [run]`[from]` one place up or down, or null if it's already at
@@ -24,7 +24,7 @@ fun movable(items: List<TodoItem>, inProject: Boolean): List<TodoItem> =
  * there's no room between them (Things often leaves several at the same position), the
  * whole run is renumbered and only the to-dos whose position changes are returned.
  */
-fun moveOne(run: List<TodoItem>, from: Int, up: Boolean, ordering: String): Map<String, Int>? =
+fun moveOne(run: List<TodoItem>, from: Int, up: Boolean, ordering: Ordering): Map<String, Int>? =
     moveKeyed(run.map { it.key to position(it, ordering) }, from, up)
 
 /** [moveOne] for anything with a key and a position (to-dos, headings), in the order shown. */
@@ -65,7 +65,7 @@ data class Move(val positions: Map<String, Int>, val section: String? = null)
  * neighbour ([moveOne]); from the end of one it goes into the next section that takes moves in
  * that direction (empty ones too), at the near end: the top going down, the bottom going up.
  */
-fun moveIn(sections: List<Section>, runs: List<List<TodoItem>>, key: String, up: Boolean, ordering: String): Move? {
+fun moveIn(sections: List<Section>, runs: List<List<TodoItem>>, key: String, up: Boolean, ordering: Ordering): Move? {
     val from = runs.indexOfFirst { run -> run.any { it.key == key } }
     if (from < 0) return null
     val run = runs[from]

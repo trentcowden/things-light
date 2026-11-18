@@ -23,7 +23,7 @@ import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
-import com.trentcowden.things.api.Tag
+import com.trentcowden.things.model.Tag
 import com.trentcowden.things.sync.Sync
 import kotlinx.coroutines.flow.MutableStateFlow
 

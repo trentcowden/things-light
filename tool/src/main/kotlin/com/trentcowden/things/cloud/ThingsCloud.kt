@@ -1,13 +1,10 @@
 package com.trentcowden.things.cloud
 
-import com.trentcowden.things.api.NotConfiguredException
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.OpStatus
-import com.trentcowden.things.api.Relay
-import com.trentcowden.things.api.RelayState
-import com.trentcowden.things.api.RemoteOp
-import com.trentcowden.things.api.UndoResult
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.NotConfiguredException
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.SyncException
+import com.trentcowden.things.sync.Backend
 import com.trentcowden.things.storage.VersionedJsonFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +19,7 @@ import java.time.LocalDate
 /** A Things account: sign-in, and the history key once known. */
 data class CloudAccount(val email: String, val password: String, val historyKey: String?)
 
-/** Where [CloudRelay] keeps the replayed history. A fake in tests. */
+/** Where [ThingsCloud] keeps the replayed history. A fake in tests. */
 interface HistoryStore {
     fun load(): StoredHistory?
     fun save(history: StoredHistory)
@@ -47,18 +44,18 @@ data class Download(val read: Int, val total: Int) {
 }
 
 /**
- * Things Cloud as the sync engine's backend: [state] reads new history and rebuilds the
- * snapshot; [post] commits a change straight to the account, so it's in Things (and on
+ * The account in Things Cloud, as the sync engine's [Backend]: [snapshot] reads new history and
+ * rebuilds the account; [send] commits a change straight to it, so it's in Things (and on
  * every device) once this returns.
  */
-class CloudRelay(
+class ThingsCloud(
     private val client: CloudClient,
     private val store: HistoryStore,
     private val account: () -> CloudAccount?,
     private val saveHistoryKey: (String?) -> Unit,
     private val today: () -> LocalDate = LocalDate::now,
     private val nowSeconds: () -> Double = { System.currentTimeMillis() / 1000.0 },
-) : Relay {
+) : Backend {
     private val mutex = Mutex()
     private var loadedFor: String? = null
     private var index = 0
@@ -69,32 +66,24 @@ class CloudRelay(
     /** Set while a long download (the first sync) is under way. */
     val download: StateFlow<Download?> = _download.asStateFlow()
 
-    override suspend fun state(): RelayState = mutex.withLock {
+    override suspend fun snapshot(): Snapshot = mutex.withLock {
         pull()
-        val now = Instant.now()
-        RelayState(snapshot = buildSnapshot(objects, today(), now), snapshotReceivedAt = now.toString())
+        buildSnapshot(objects, today(), Instant.now())
     }
 
-    override suspend fun post(op: OpRequest): RemoteOp = mutex.withLock {
+    override suspend fun send(id: String, change: Change): Unit = mutex.withLock {
         pull()
         for (attempt in 1..2) {
-            val items = Writes(objects, today(), nowSeconds()).itemsFor(op) ?: break // already in Things
+            val items = Writes(objects, today(), nowSeconds()).itemsFor(id, change) ?: return@withLock // nothing to send
             try {
                 withKey { k -> client.commit(k, index, items) }
-                break
+                return@withLock
             } catch (e: CommitConflict) {
-                if (attempt == 2) throw com.trentcowden.things.api.RelayException("Things Cloud was busy. Try again.")
+                if (attempt == 2) throw SyncException("Things Cloud was busy. Try again.")
                 pull() // someone else committed first: catch up and rebuild the change on top
             }
         }
-        RemoteOp(
-            id = op.id, kind = op.kind, status = OpStatus.APPLIED,
-            thingsId = if (op.kind == OpKind.ADD) Ids.forOp(op.id) else null,
-        )
     }
-
-    /** Changes are made in Things as they're sent, so there's nothing to take back: send the opposite. */
-    override suspend fun undo(id: String): UndoResult = UndoResult.AlreadySettled(OpStatus.APPLIED)
 
     /** The account's history key, signing in if it isn't known. */
     private suspend fun signIn(): String {

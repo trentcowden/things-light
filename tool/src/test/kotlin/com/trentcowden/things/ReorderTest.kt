@@ -1,10 +1,9 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Ordering
-import com.trentcowden.things.api.Snapshot
-import com.trentcowden.things.api.Task
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.model.Task
 import com.trentcowden.things.cloud.CloudObject
 import com.trentcowden.things.cloud.Ids
 import com.trentcowden.things.cloud.Writes
@@ -25,10 +24,11 @@ import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ReorderTest {
-    private fun item(key: String, index: Int, order: Int = 0, list: String = "anytime", done: Boolean = false, waiting: Boolean = false) =
-        TodoItem(key, Task(uuid = key, list = list, index = index, order = order), done = done, waiting = waiting)
+    private fun item(key: String, index: Int, order: Int = 0, list: String = "anytime", done: Boolean = false, added: Boolean = false) =
+        TodoItem(key, Task(uuid = key, list = list, index = index, order = order), done = done, added = added)
 
     /** The run after applying [positions], in the order it would show. */
     private fun after(run: List<TodoItem>, positions: Map<String, Int>) =
@@ -72,7 +72,7 @@ class ReorderTest {
     @Test
     fun `only to-dos Things has numbered, still open, and (in a project) not later can move`() {
         val items = listOf(
-            item("a", 0), item("done", 1, done = true), item("op:new", 2, waiting = true),
+            item("a", 0), item("done", 1, done = true), item("new", 2, added = true),
             item("later", 3, list = "someday"), item("b", 4),
         )
         assertEquals(listOf("a", "later", "b"), movable(items, inProject = false).map { it.key })
@@ -82,15 +82,13 @@ class ReorderTest {
     @Test
     fun `moves show at once, and taps in a row are sent as one change`() = runTest {
         val clock = TestClock()
-        val relay = FakeRelay(clock)
-        relay.push(
-            listOf(
-                Task("a", list = "inbox", index = 0), Task("b", list = "inbox", index = 10), Task("c", list = "inbox", index = 20),
-                Task("t1", list = "today", order = 0, index = 0), Task("t2", list = "today", order = 5, index = 0),
-            ),
+        val backend = FakeBackend()
+        backend.push(
+            Task("a", list = "inbox", index = 0), Task("b", list = "inbox", index = 10), Task("c", list = "inbox", index = 20),
+            Task("t1", list = "today", order = 0, index = 0), Task("t2", list = "today", order = 5, index = 0),
         )
         var ids = 0
-        val engine = SyncEngine(relay, MemoryStore(), clock = { clock() }, newId = { "id${++ids}" })
+        val engine = SyncEngine(backend, MemoryStore(), clock = { clock() }, newId = { "id${++ids}" })
         engine.sync()
         fun inbox() = listSections(ThingsList.INBOX, engine.view.value.overlaid.items, Snapshot()).single().items
         fun moveInInbox(key: String, up: Boolean) {
@@ -108,10 +106,17 @@ class ReorderTest {
         assertEquals(listOf("t2", "t1"), listSections(ThingsList.TODAY, engine.view.value.overlaid.items, Snapshot()).first().items.map { it.key })
         assertEquals(2, engine.view.value.queue.ops.size)
 
-        // Once sent, the next tap starts a new change.
+        // Sent: the account shows the moves, and they leave the queue. The next tap starts a new change.
         engine.sync()
+        assertEquals(2, backend.sent.size)
+        backend.push(
+            Task("a", list = "inbox", index = 0), Task("b", list = "inbox", index = 10), Task("c", list = "inbox", index = -512),
+            Task("t1", list = "today", order = 0, index = 0), Task("t2", list = "today", order = -512, index = 0),
+        )
+        engine.sync()
+        assertTrue(engine.view.value.queue.ops.isEmpty())
         moveInInbox("a", up = true)
-        assertEquals(3, engine.view.value.queue.ops.size)
+        assertEquals(1, engine.view.value.queue.ops.size)
         assertEquals(listOf("a", "c", "b"), inbox().map { it.key })
     }
 
@@ -132,20 +137,19 @@ class ReorderTest {
         )
     }
 
-    private fun write(positions: Map<String, Int>, ordering: String): Map<String, JsonObject>? =
-        Writes(objects, LocalDate.parse("2026-11-17"), 5.0)
-            .itemsFor(OpRequest(id = "9f1c5a8e-1b2c-4d5e-8f90-123456789abc", kind = OpKind.MOVE, positions = positions, ordering = ordering))
+    private fun write(positions: Map<String, Int>, ordering: Ordering): Map<String, JsonObject>? =
+        Writes(objects, LocalDate.parse("2026-11-17"), 5.0).itemsFor("9f1c5a8e-1b2c-4d5e-8f90-123456789abc", Change.Reorder(positions, ordering))
 
     @Test
     fun `moves are written as Things writes them, the position alone`() {
-        val items = write(mapOf("A" to -312, "op:2f1c5a8e-1b2c-4d5e-8f90-123456789abc" to 7, "gone" to 3), Ordering.LIST)!!
+        val items = write(mapOf("A" to -312, Ids.forOp("2f1c5a8e-1b2c-4d5e-8f90-123456789abc") to 7, "gone" to 3), Ordering.LIST)!!
         assertEquals(
             mapOf(
                 "A" to """{"t":1,"e":"Task7","p":{"ix":-312}}""",
                 Ids.forOp("2f1c5a8e-1b2c-4d5e-8f90-123456789abc") to """{"t":1,"e":"Task7","p":{"ix":7}}""",
             ),
             items.mapValues { it.value.toString() },
-            "no md; to-dos added here found by their op; ones deleted in Things left out",
+            "no md; to-dos added here by their Things id; ones deleted in Things left out",
         )
         assertEquals(JsonPrimitive(4), write(mapOf("A" to 4), Ordering.TODAY)!!.getValue("A")["p"]!!.jsonObject["ti"])
         assertNull(write(mapOf("gone" to 1), Ordering.LIST), "nothing left to move")

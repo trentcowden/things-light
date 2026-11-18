@@ -1,10 +1,13 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.Area
+import com.trentcowden.things.model.Area
 import com.trentcowden.things.cloud.CloudAccount
-import com.trentcowden.things.api.Project
-import com.trentcowden.things.api.RelayState
-import com.trentcowden.things.api.Snapshot
+import com.trentcowden.things.model.Project
+import com.trentcowden.things.cloud.Ids
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.MoveTarget
+import com.trentcowden.things.model.Ordering
+import com.trentcowden.things.model.Snapshot
 import com.trentcowden.things.storage.CachedState
 import com.trentcowden.things.storage.ConfigStore
 import com.trentcowden.things.storage.FileSyncStore
@@ -35,7 +38,7 @@ import kotlin.test.assertTrue
 class ListsTest {
     private val today = LocalDate.of(2026, 11, 14) // a Saturday
 
-    private fun item(t: com.trentcowden.things.api.Task, done: Boolean = false, waiting: Boolean = false) =
+    private fun item(t: com.trentcowden.things.model.Task, done: Boolean = false, waiting: Boolean = false) =
         TodoItem(t.uuid, t, done, waiting)
 
     private fun inProject(uuid: String, list: String, order: Int, heading: String? = null, index: Int? = null, headingIndex: Int? = null) =
@@ -57,7 +60,7 @@ class ListsTest {
 
     @Test
     fun `a project with Things' own order uses it, with phone adds last`() {
-        val added = TodoItem("op:n", task("op:n", list = "anytime").copy(project = "P"), waiting = true)
+        val added = TodoItem("n", task("n", list = "anytime").copy(project = "P"), added = true)
         val items = listOf(
             added,
             inProject("b", "today", 0, index = 2),
@@ -67,7 +70,7 @@ class ListsTest {
         )
         val s = projectSections(items)
         assertEquals(listOf(null, "First", "Second"), s.map { it.title })
-        assertEquals(listOf("b", "op:n", "a"), s[0].items.map { it.key }) // "a" is Someday: later items go last
+        assertEquals(listOf("b", "n", "a"), s[0].items.map { it.key }) // "a" is Someday: later items go last
     }
 
     @Test
@@ -117,12 +120,12 @@ class ListsTest {
     }
 
     @Test
-    fun `the home project is the chosen one, else Personal in Trent, else the first`() {
+    fun `the home project is the chosen one, else the first in the sidebar`() {
         assertEquals("b", homeProject(snapshot, "b")!!.uuid)
-        assertEquals("p", homeProject(snapshot, null)!!.uuid)
-        assertEquals("p", homeProject(snapshot, "deleted")!!.uuid)
-        val noPersonal = snapshot.copy(projects = snapshot.projects.filter { it.uuid != "p" })
-        assertEquals("loose", homeProject(noPersonal, null)!!.uuid)
+        assertEquals("loose", homeProject(snapshot, null)!!.uuid)
+        assertEquals("loose", homeProject(snapshot, "deleted")!!.uuid)
+        val noLoose = snapshot.copy(projects = snapshot.projects.filter { it.uuid != "loose" })
+        assertEquals("w", homeProject(noLoose, null)!!.uuid)
         assertNull(homeProject(null, null))
     }
 
@@ -130,7 +133,7 @@ class ListsTest {
     fun `detail line says when, whether it repeats, and the deadline`() {
         assertEquals("Tomorrow · repeats", detailLine(item(task("r", list = "upcoming").copy(startDate = "2026-11-15", repeating = true)), today))
         assertEquals("Sun, Dec 6", detailLine(item(task("c", list = "upcoming").copy(startDate = "2026-12-06")), today))
-        val ticked = listOf(com.trentcowden.things.api.ChecklistItem("1", "a", done = true), com.trentcowden.things.api.ChecklistItem("2", "b"))
+        val ticked = listOf(com.trentcowden.things.model.ChecklistItem("1", "a", done = true), com.trentcowden.things.model.ChecklistItem("2", "b"))
         assertEquals("1/2", detailLine(item(task("k", list = "anytime").copy(checklist = ticked)), today))
         assertEquals("This Evening", detailLine(item(task("e", evening = true)), today))
         assertEquals("Someday", detailLine(item(task("s", list = "someday")), today))
@@ -162,8 +165,8 @@ class ListsTest {
     }
 
     private fun view(problem: SyncProblem? = null, waiting: Int = 0, message: String? = null) = SyncView(
-        cached = CachedState(RelayState(Snapshot()), 0),
-        queue = LocalQueue(List(waiting) { LocalOp(id = "w$it", kind = "add", createdAt = 0, title = "x") }),
+        cached = CachedState(Snapshot(), 0),
+        queue = LocalQueue(List(waiting) { LocalOp(id = "w$it", createdAt = 0, change = Change.Add("x")) }),
         problem = problem,
         problemMessage = message,
     )
@@ -236,7 +239,7 @@ class StorageTest {
     }
 
     @Test
-    fun `the relay settings give way to the home project only`() {
+    fun `settings from the relay days give way to the home project only`() {
         val dir = tempDir()
         File(dir, "config.json").writeText(
             """{"version":1,"data":{"serverUrl":"https://todos.example.com","sealedToken":"x","homeProject":"P9"}}""",
@@ -255,14 +258,43 @@ class StorageTest {
         assertEquals(LocalQueue(), store.loadQueue())
         assertNull(store.loadState())
         val q = LocalQueue(
-            listOf(LocalOp(id = "1", kind = "complete", createdAt = 5, task = "A", taskCopy = task("A"), sentAt = 6, attempted = true)),
-            ignored = mapOf("x" to 9L),
+            listOf(
+                LocalOp(id = "1", createdAt = 5, change = Change.Complete("A", task("A")), attempted = true, sentAt = 6),
+                LocalOp(id = "2", createdAt = 6, change = Change.Reorder(mapOf("A" to 3), Ordering.TODAY, "A", MoveTarget.EVENING), error = "refused"),
+            ),
         )
         store.saveQueue(q)
-        val s = CachedState(RelayState(Snapshot(tasks = listOf(task("A")))), 7)
+        val s = CachedState(Snapshot(tasks = listOf(task("A"))), 7)
         store.saveState(s)
         val again = FileSyncStore(dir)
         assertEquals(q, again.loadQueue())
         assertEquals(s, again.loadState())
+    }
+
+    @Test
+    fun `a queue from the relay days keeps its unsent changes, with real ids`() {
+        val dir = tempDir()
+        File(dir, "queue.json").writeText(
+            """{"version":1,"data":{"ops":[
+              {"id":"add1","kind":"add","createdAt":1,"title":"Milk","when":"today"},
+              {"id":"c1","kind":"complete","createdAt":2,"task":"op:add1","sentAt":3,"status":"applied"},
+              {"id":"u1","kind":"update","createdAt":4,"task":"op:add1","notes":"2%","attempted":true},
+              {"id":"x1","kind":"complete","createdAt":5,"task":"A","cancelled":true},
+              {"id":"f1","kind":"complete","createdAt":6,"task":"A","status":"failed","error":"gone"},
+              {"id":"m1","kind":"move","createdAt":7,"positions":{"op:add1":5,"B":6},"ordering":"today","task":"B","section":"evening"},
+              {"id":"t1","kind":"tag","action":"rename","createdAt":8,"item":"T","title":"Errands"}
+            ],"ignored":{"z":1},"aliases":{"add1":"X"}}}""",
+        )
+        val milk = Ids.forOp("add1")
+        assertEquals(
+            listOf(
+                LocalOp("add1", 1, Change.Add("Milk", today = true)),
+                LocalOp("u1", 4, Change.Edit(milk, notes = "2%"), attempted = true),
+                LocalOp("m1", 7, Change.Reorder(mapOf(milk to 5, "B" to 6), Ordering.TODAY, "B", MoveTarget.EVENING)),
+                LocalOp("t1", 8, Change.RenameTag("T", "Errands")),
+            ),
+            FileSyncStore(dir).loadQueue().ops,
+            "sent, undone and refused ones dropped",
+        )
     }
 }

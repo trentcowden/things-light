@@ -1,9 +1,7 @@
 package com.trentcowden.things
 
-import com.trentcowden.things.api.OpKind
-import com.trentcowden.things.api.OpRequest
-import com.trentcowden.things.api.Tag
-import com.trentcowden.things.api.TagAction
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.Tag
 import com.trentcowden.things.cloud.CloudObject
 import com.trentcowden.things.cloud.Ids
 import com.trentcowden.things.cloud.Writes
@@ -43,24 +41,24 @@ class TagTest {
         )
     }
 
-    private fun write(op: OpRequest) = Writes(objects, today, 5.0).itemsFor(op)!!.mapValues { it.value.toString() }
+    private fun write(change: Change) = Writes(objects, today, 5.0).itemsFor(opId, change)!!.mapValues { it.value.toString() }
 
     @Test
     fun `the rebuilt account lists tags in order, with each to-do's`() {
         val s = buildSnapshot(objects, today)
-        assertEquals(listOf(Tag("G", "Garden", "H", 0), Tag("H", "Home", null, 1), Tag("E", "Errand", null, 5)), s.tagList)
+        assertEquals(listOf(Tag("G", "Garden", "H", 0), Tag("H", "Home", null, 1), Tag("E", "Errand", null, 5)), s.tags)
         assertEquals(listOf("E", "H") to listOf("Errand", "Home"), s.tasks.single { it.uuid == "a" }.let { it.tagIds to it.tags })
-        assertEquals(listOf("Home" to 0, "Garden" to 1, "Errand" to 0), tagTree(s.tagList).map { (t, depth) -> t.title to depth })
+        assertEquals(listOf("Home" to 0, "Garden" to 1, "Errand" to 0), tagTree(s.tags).map { (t, depth) -> t.title to depth })
     }
 
     @Test
     fun `tagging a to-do is written as Things writes it`() {
         assertEquals(
             mapOf("c" to """{"t":1,"e":"Task7","p":{"tg":["H","E"],"md":5.0}}"""),
-            write(OpRequest(opId, OpKind.UPDATE, task = "c", tags = listOf("H", "E", "gone", "H"))),
+            write(Change.Edit("c", tags = listOf("H", "E", "gone", "H"))),
             "tags no longer in Things dropped, no repeats",
         )
-        assertEquals("""{"t":1,"e":"Task7","p":{"tg":[],"md":5.0}}""", write(OpRequest(opId, OpKind.UPDATE, task = "a", tags = emptyList())).getValue("a"))
+        assertEquals("""{"t":1,"e":"Task7","p":{"tg":[],"md":5.0}}""", write(Change.Edit("a", tags = emptyList())).getValue("a"))
     }
 
     @Test
@@ -68,9 +66,9 @@ class TagTest {
         val id = Ids.forOp(opId)
         assertEquals(
             mapOf(id to """{"t":0,"e":"Tag4","p":{"xx":{"sn":{},"_t":"oo"},"pn":[],"ix":517,"sh":null,"tt":"Calls"}}"""),
-            write(OpRequest(opId, OpKind.TAG, action = TagAction.ADD, title = "Calls")),
+            write(Change.AddTag("Calls")),
         )
-        assertEquals(mapOf("E" to """{"t":1,"e":"Tag4","p":{"tt":"Errands"}}"""), write(OpRequest(opId, OpKind.TAG, action = TagAction.RENAME, item = "E", title = "Errands")))
+        assertEquals(mapOf("E" to """{"t":1,"e":"Tag4","p":{"tt":"Errands"}}"""), write(Change.RenameTag("E", "Errands")))
         // Deleting takes it off every to-do that has it, done ones too, in the same commit.
         assertEquals(
             mapOf(
@@ -78,19 +76,19 @@ class TagTest {
                 "b" to """{"t":1,"e":"Task7","p":{"tg":[]}}""",
                 "E" to """{"t":2,"e":"Tag4","p":{}}""",
             ),
-            write(OpRequest(opId, OpKind.TAG, action = TagAction.DELETE, item = "E")),
+            write(Change.DeleteTag("E")),
         )
-        assertNull(Writes(objects, today, 5.0).itemsFor(OpRequest(opId, OpKind.TAG, action = TagAction.DELETE, item = "gone")), "already gone")
-        assertFailsWith<Exception> { write(OpRequest(opId, OpKind.TAG, action = TagAction.RENAME, item = "gone", title = "x")) }
+        assertNull(Writes(objects, today, 5.0).itemsFor(opId, Change.DeleteTag("gone")), "already gone")
+        assertFailsWith<Exception> { write(Change.RenameTag("gone", "x")) }
     }
 
     @Test
     fun `tag changes show at once, on to-dos too`() = runTest {
         val clock = TestClock()
-        val relay = FakeRelay(clock)
-        relay.snapshot = buildSnapshot(objects, today)
+        val backend = FakeBackend()
+        backend.snapshot = buildSnapshot(objects, today)
         var ids = 0
-        val engine = SyncEngine(relay, MemoryStore(), clock = { clock() }, newId = { "00000000-0000-4000-8000-00000000000${++ids}" })
+        val engine = SyncEngine(backend, MemoryStore(), clock = { clock() }, newId = { "00000000-0000-4000-8000-00000000000${++ids}" })
         engine.sync()
         fun item(key: String): TodoItem = engine.view.value.overlaid.items.first { it.key == key }
 
