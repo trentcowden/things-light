@@ -54,3 +54,7 @@ __pycache__/
 
 ### Signing keys ###
 /signer/keys/
+ref/
+
+### Secrets (Things Cloud test account, see .env.example) ###
+.env

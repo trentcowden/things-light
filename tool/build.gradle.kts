@@ -56,6 +56,15 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig = true // BuildConfig.VERSION_NAME, from lighttool.toml
+    }
+
+    testOptions {
+        // Plain JVM unit tests: android.* calls (logging) become no-ops.
+        unitTests.isReturnDefaultValues = true
+    }
+
     lint {
         warningsAsErrors = false
         error += "RestrictedApi"
@@ -74,9 +83,39 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":sdk:client"))
+    // sdk:client brings in Ktor (OkHttp engine), kotlinx-serialization and coroutines.
+    // sdk:ui bundles an ML Kit scanner + CameraX for the SDK's QR features; this tool
+    // never scans codes, so keep their native libraries out of the APK.
+    implementation(project(":sdk:client")) {
+        exclude(group = "com.google.mlkit")
+        exclude(group = "androidx.camera")
+    }
     testImplementation(libs.kotlin.test)
-    ksp(libs.androidx.room.compiler)
+    testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.kotlinx.coroutines.test)
+}
+
+// Real Things Cloud tests (RealCloudTest) read their account from .env at the repo root
+// (git-ignored; see .env.example). Without it they're skipped.
+tasks.withType<Test>().configureEach {
+    val envFile = rootProject.file(".env")
+    if (envFile.isFile) {
+        envFile.readLines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && "=" in it }
+            .forEach { line -> line.split("=", limit = 2).let { (k, v) -> environment(k.trim(), v.trim()) } }
+        // Things Cloud can change between runs: never reuse an earlier result.
+        outputs.upToDateWhen { false }
+    }
+    testLogging { events("skipped", "failed") }
+    // The Mac check (MacCheckTest), run by hand now and then: ./gradlew :tool:testDebugUnitTest -PmacCheck
+    // Only it runs, with its progress shown (it waits on Things for Mac to sync, ~10-20 min).
+    if (project.hasProperty("macCheck")) {
+        environment("THINGS_MAC_CHECK", "true")
+        filter { includeTestsMatching("*.MacCheckTest") }
+        testLogging { showStandardStreams = true; events("passed", "skipped", "failed") }
+        outputs.upToDateWhen { false }
+    }
 }
 
 /**

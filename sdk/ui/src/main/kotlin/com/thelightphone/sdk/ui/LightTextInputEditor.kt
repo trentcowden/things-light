@@ -1,8 +1,11 @@
 package com.thelightphone.sdk.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
@@ -10,6 +13,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +65,7 @@ fun LightTextInputEditor(
     singleLine: Boolean = false,
     initialCaps: Boolean = false,
     editorKey: Any = remember { Any() },
+    inputVariant: LightTextVariant = LightTextVariant.Heading,
 ) {
     val currentOnSubmit by rememberUpdatedState(onSubmit)
     val hapticsEnabled = LocalHapticsEnabled.current
@@ -95,6 +100,7 @@ fun LightTextInputEditor(
         rightBottomBarItem,
         showBackButton,
         singleLine,
+        inputVariant,
     )
 }
 
@@ -102,7 +108,7 @@ fun LightTextInputEditor(
  * Full-screen text entry matching LightOS `DisplayWithKeyboardPortrait`
  *
  * - Top bar with back button + title
- * - Remaining space shows underlined heading-style input (top-aligned)
+ * - Remaining space shows underlined input (top-aligned), heading-style unless [inputVariant] says otherwise
  * - Embedded LP3 keyboard, and [LightBottomBar] below it
  */
 @Composable
@@ -119,10 +125,9 @@ fun LightTextInputEditor(
     rightBottomBarItem: LightBottomBarItem? = null,
     showBackButton: Boolean = true,
     singleLine: Boolean = false,
+    inputVariant: LightTextVariant = LightTextVariant.Heading,
 ) {
-    val colors = LightThemeTokens.colors
-    val inputStyle = lightInputTextStyle()
-    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val inputStyle = lightInputTextStyle(inputVariant)
 
     Surface {
         Column(modifier = modifier.fillMaxSize()) {
@@ -139,65 +144,35 @@ fun LightTextInputEditor(
                 modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
             )
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 2f.gridUnitsAsDp())
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            textLayout?.let { layout ->
-                                state.edit {
-                                    selection =
-                                        TextRange(layout.getOffsetForPosition(down.position))
-                                }
-                            }
-                            drag(down.id) { change ->
-                                textLayout?.let { layout ->
-                                    state.edit {
-                                        selection =
-                                            TextRange(layout.getOffsetForPosition(change.position))
-                                    }
-                                }
-                                change.consume()
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.TopStart,
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    BasicText(
-                        text = state.text.toString(),
-                        style = inputStyle,
-                        onTextLayout = { textLayout = it },
-                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                        softWrap = !singleLine,
-                        overflow = if (singleLine) TextOverflow.StartEllipsis else TextOverflow.Clip,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(
-                        modifier = Modifier.height(
-                            INPUT_UNDERLINE_GAP_GRID_UNITS.gridUnitsAsDp(),
-                        ),
-                    )
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(INPUT_UNDERLINE_THICKNESS_PX.designVerticalPxToDp())
-                            .background(colors.content),
-                    )
-                }
-                textLayout?.let { layout ->
-                    val cursorPos = state.selection.min.coerceIn(0, layout.layoutInput.text.length)
-                    val rect = layout.getCursorRect(cursorPos)
-                    Box(
-                        modifier = Modifier
-                            .offset { IntOffset(rect.left.toInt(), rect.top.toInt()) }
-                            .width(2.dp)
-                            .height(with(LocalDensity.current) { rect.height.toDp() })
-                            .background(colors.content),
-                    )
+            if (singleLine) {
+                EditorInput(
+                    state = state,
+                    style = inputStyle,
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 2f.gridUnitsAsDp()),
+                )
+            } else {
+                // Long text scrolls (drag it, or the scroll bar); tap to place the cursor; typing keeps it in view.
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(start = 2f.gridUnitsAsDp()),
+                ) {
+                    val viewport = maxHeight
+                    LightScrollView(modifier = Modifier.fillMaxSize()) {
+                        EditorInput(
+                            state = state,
+                            style = inputStyle,
+                            singleLine = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = viewport),
+                        )
+                    }
                 }
             }
 
@@ -229,6 +204,92 @@ fun LightTextInputEditor(
     }
 }
 
+/** The underlined text, its cursor, and taps (and, on one line, drags) to place the cursor. */
+@Composable
+private fun EditorInput(
+    state: TextFieldState,
+    style: TextStyle,
+    singleLine: Boolean,
+    modifier: Modifier,
+) {
+    val colors = LightThemeTokens.colors
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val cursorInView = remember { BringIntoViewRequester() }
+    // Also once the first layout places the cursor, so long text opens where typing goes.
+    LaunchedEffect(state.text, state.selection, textLayout != null) {
+        cursorInView.bringIntoView()
+    }
+    Box(
+        modifier = modifier
+            .pointerInput(singleLine) {
+                if (singleLine) {
+                    // One line: tap or drag to place the cursor.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        textLayout?.let { layout ->
+                            state.edit {
+                                selection =
+                                    TextRange(layout.getOffsetForPosition(down.position))
+                            }
+                        }
+                        drag(down.id) { change ->
+                            textLayout?.let { layout ->
+                                state.edit {
+                                    selection =
+                                        TextRange(layout.getOffsetForPosition(change.position))
+                                }
+                            }
+                            change.consume()
+                        }
+                    }
+                } else {
+                    // Several lines: tap places the cursor; a drag is left to scroll.
+                    detectTapGestures { position ->
+                        textLayout?.let { layout ->
+                            state.edit { selection = TextRange(layout.getOffsetForPosition(position)) }
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.TopStart,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            BasicText(
+                text = state.text.toString(),
+                style = style,
+                onTextLayout = { textLayout = it },
+                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                softWrap = !singleLine,
+                overflow = if (singleLine) TextOverflow.StartEllipsis else TextOverflow.Clip,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(
+                modifier = Modifier.height(
+                    INPUT_UNDERLINE_GAP_GRID_UNITS.gridUnitsAsDp(),
+                ),
+            )
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(INPUT_UNDERLINE_THICKNESS_PX.designVerticalPxToDp())
+                    .background(colors.content),
+            )
+        }
+        textLayout?.let { layout ->
+            val cursorPos = state.selection.min.coerceIn(0, layout.layoutInput.text.length)
+            val rect = layout.getCursorRect(cursorPos)
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(rect.left.toInt(), rect.top.toInt()) }
+                    .width(2.dp)
+                    .height(with(LocalDensity.current) { rect.height.toDp() })
+                    .bringIntoViewRequester(cursorInView)
+                    .background(colors.content),
+            )
+        }
+    }
+}
+
 private fun factory(
     callback: Lp3RepeatableKeyboardCallback,
     keyboardOptionsFlow: StateFlow<KeyboardOptions>,
@@ -252,15 +313,8 @@ private fun factory(
     }
 
 @Composable
-private fun lightInputTextStyle(): TextStyle {
-    val colors = LightThemeTokens.colors
-    val t = LightThemeTokens.typography
-    return t.heading
-        .copy(
-            color = colors.content,
-        )
-        .scaledForScreenHeight()
-}
+private fun lightInputTextStyle(variant: LightTextVariant): TextStyle =
+    variantStyle(variant).copy(color = LightThemeTokens.colors.content)
 
 @Preview(widthDp = 1080 / 3, heightDp = 1240 / 3, showBackground = true)
 @Composable
