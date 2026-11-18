@@ -1,42 +1,17 @@
 package com.trentcowden.things.screens
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.group
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.em
 import com.thelightphone.sdk.InitialScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
@@ -54,7 +29,6 @@ import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.trentcowden.things.model.ListRef
 import com.trentcowden.things.model.Ordering
-import com.trentcowden.things.model.Snapshot
 import com.trentcowden.things.storage.ConfigStore
 import com.trentcowden.things.sync.Section
 import com.trentcowden.things.sync.Sync
@@ -72,7 +46,6 @@ import com.trentcowden.things.sync.showsNothing
 import com.trentcowden.things.sync.laterCount
 import com.trentcowden.things.sync.projectItems
 import com.trentcowden.things.sync.projectSections
-import com.trentcowden.things.sync.sidebarProjects
 import com.trentcowden.things.sync.problemLine
 import com.trentcowden.things.sync.statusLine
 import com.trentcowden.things.sync.visibleItems
@@ -427,270 +400,5 @@ class ProjectScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, Pr
     /** A new to-do starts out filed in the project on screen (or Today, from Today). */
     private fun openAdd(initial: ListRef?, today: Boolean = false) {
         navigateTo(screenFactory = { AddScreen(it, initial, today) })
-    }
-}
-
-/** Width of the left margin that holds the checkbox; section labels indent by it too. */
-private const val GUTTER = 2.6f
-
-@Composable
-fun SectionLabel(text: String, top: Float = 0f, underline: Boolean = false, onClick: (() -> Unit)? = null) {
-    LightText(
-        text = text,
-        variant = LightTextVariant.Detail,
-        lighten = true,
-        underline = underline,
-        modifier = Modifier
-            .padding(top = top.gridUnitsAsDp())
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.lightClickable(onClick = onClick) else Modifier)
-            .padding(start = GUTTER.gridUnitsAsDp(), bottom = 0.5f.gridUnitsAsDp()),
-    )
-}
-
-/** A row in edit mode: whether it's the one selected to move, and how to select it (null: it can't move). */
-class EditState(val selected: Boolean, val onSelect: (() -> Unit)?)
-
-/**
- * A to-do: checkbox, title, and a detail line. The checkbox completes it (repeating
- * templates have none: completing one would end the repeat); the rest opens it.
- * In edit mode ([edit]) there's no checkbox and tapping selects it to move; the selected
- * one is underlined, and kept on screen as it moves.
- */
-@Composable
-fun TodoRow(item: TodoItem, detail: String?, onToggle: (() -> Unit)?, onOpen: () -> Unit, edit: EditState? = null) {
-    val bringIntoView = remember { BringIntoViewRequester() }
-    if (edit?.selected == true) {
-        LaunchedEffect(item.task.index, item.task.order) { bringIntoView.bringIntoView() }
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .bringIntoViewRequester(bringIntoView),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(GUTTER.gridUnitsAsDp())
-                .fillMaxHeight()
-                .then(if (onToggle != null && edit == null) Modifier.lightClickable(onClick = onToggle) else Modifier)
-                .padding(top = 0.3f.gridUnitsAsDp()),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            if (edit == null) {
-                LightIcon(
-                    icon = when {
-                        item.task.repeating -> LightIcons.LOOP
-                        item.done -> LightIcons.SELECT_ON
-                        else -> LightIcons.SELECT_OFF
-                    },
-                    size = 1.2f,
-                    contentDescription = when {
-                        item.task.repeating -> "Repeating"
-                        item.done -> "Done"
-                        else -> "Not done"
-                    },
-                )
-            }
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .then(
-                    when {
-                        edit == null -> Modifier.lightClickable(onClick = onOpen)
-                        edit.onSelect != null -> Modifier.lightClickable(onClick = edit.onSelect)
-                        else -> Modifier
-                    },
-                )
-                .padding(bottom = 1f.gridUnitsAsDp(), end = 1f.gridUnitsAsDp()),
-        ) {
-            LightText(
-                text = item.task.title.ifBlank { "Untitled" },
-                variant = LightTextVariant.Copy,
-                strikethrough = item.done,
-                underline = edit?.selected == true,
-                // In edit mode, ones that can't move are greyed out.
-                lighten = item.done || item.task.repeating || (edit != null && edit.onSelect == null),
-                lineHeight = 1.15.em,
-            )
-            detail?.let {
-                LightText(
-                    text = it,
-                    variant = LightTextVariant.Detail,
-                    lighten = true,
-                    modifier = Modifier.padding(top = 0.2f.gridUnitsAsDp()),
-                )
-            }
-        }
-    }
-}
-
-/** An up or down arrow for the bottom bar (the SDK's down arrow, and the same turned round), faded when [enabled] is false. */
-private fun arrowIcon(up: Boolean, enabled: Boolean): ImageVector =
-    ImageVector.Builder(
-        name = if (up) "arrow up" else "arrow down",
-        defaultWidth = 60.dp, defaultHeight = 60.dp, viewportWidth = 60f, viewportHeight = 60f,
-    ).apply {
-        group(rotate = if (up) 0f else 180f, pivotX = 30f, pivotY = 30f) {
-            fun stroke(build: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit) = path(
-                stroke = SolidColor(Color.White),
-                strokeAlpha = if (enabled) 1f else 0.3f,
-                strokeLineWidth = 4f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-                pathBuilder = build,
-            )
-            stroke { moveTo(38f, 21.21f); lineTo(30.25f, 13.46f); lineTo(22f, 21.71f) }
-            stroke { moveTo(30.25f, 13.46f); lineTo(30.25f, 46.54f) }
-        }
-    }.build()
-
-/** Inbox, Today, Upcoming, Anytime and Someday, as at the top of Things' sidebar. */
-@Composable
-fun ThingsLists(selected: String?, selectedModifier: Modifier = Modifier, onPick: (key: String) -> Unit) {
-    ThingsList.entries.forEach { list ->
-        LightText(
-            text = list.title,
-            variant = LightTextVariant.Heading,
-            underline = selected == list.key,
-            modifier = Modifier
-                .then(if (selected == list.key) selectedModifier else Modifier)
-                .fillMaxWidth()
-                .lightClickable { onPick(list.key) }
-                .padding(vertical = 0.6f.gridUnitsAsDp()),
-        )
-    }
-    Box(modifier = Modifier.padding(top = 1.5f.gridUnitsAsDp()))
-}
-
-/**
- * A scroll state, and a modifier for the selected row that scrolls it into view (a third of
- * the way down) the first time it's laid out, so a long menu opens where you are.
- */
-@Composable
-fun rememberScrollToSelected(): Pair<ScrollState, Modifier> {
-    val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    var done by remember { mutableStateOf(false) }
-    val modifier = Modifier.onGloballyPositioned { coords ->
-        if (done) return@onGloballyPositioned
-        done = true
-        val target = coords.positionInParent().y - scroll.viewportSize / 3f
-        scope.launch { scroll.scrollTo(target.toInt().coerceAtLeast(0)) }
-    }
-    return scroll to modifier
-}
-
-/** Projects grouped by area (areas as quiet labels), as in Things' sidebar. */
-@Composable
-fun ProjectTree(
-    snapshot: Snapshot,
-    selected: String?,
-    selectedModifier: Modifier = Modifier,
-    onPick: (uuid: String, title: String) -> Unit,
-) {
-    sidebarProjects(snapshot).forEachIndexed { i, (area, projects) ->
-        if (area != null) {
-            LightText(
-                text = area.title.trim().ifEmpty { "Untitled" },
-                variant = LightTextVariant.Detail,
-                lighten = true,
-                modifier = Modifier.padding(top = if (i == 0) 0f.gridUnitsAsDp() else 1.5f.gridUnitsAsDp(), bottom = 0.25f.gridUnitsAsDp()),
-            )
-        }
-        projects.forEach { p ->
-            val title = p.title.trim().ifEmpty { "Untitled" }
-            LightText(
-                text = title,
-                variant = LightTextVariant.Heading,
-                underline = selected == p.uuid,
-                modifier = Modifier
-                    .then(if (selected == p.uuid) selectedModifier else Modifier)
-                    .fillMaxWidth()
-                    .lightClickable { onPick(p.uuid, title) }
-                    .padding(vertical = 0.6f.gridUnitsAsDp()),
-            )
-        }
-    }
-}
-
-/** Projects, then Problems (if any) and Settings. Returns where to go. */
-class MenuScreen(
-    sealedActivity: SealedLightActivity,
-    private val current: String?,
-) : ThingsScreen<Destination, PlainViewModel<Destination>>(sealedActivity) {
-
-    @Suppress("UNCHECKED_CAST")
-    override val viewModelClass = PlainViewModel::class.java as Class<PlainViewModel<Destination>>
-    override fun createViewModel() = PlainViewModel<Destination>()
-
-    @Composable
-    override fun Content() {
-        val view by Sync.view.collectAsState()
-        val snapshot = view.cached?.snapshot ?: Snapshot()
-        val selected = current ?: ConfigStore.homeProject?.takeIf { ThingsList.of(it) != null } ?: homeProject(snapshot, ConfigStore.homeProject)?.uuid
-        val (scroll, scrollHere) = rememberScrollToSelected()
-        ScreenScaffold {
-            BackTopBar(title = "", onBack = { goBack() })
-            LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp()), scrollState = scroll) {
-                // Sync status (changes waiting, problems): worth knowing, not worth room on the list.
-                if (ConfigStore.hasAccount) {
-                    statusLine(view)?.let {
-                        LightText(
-                            text = it,
-                            variant = LightTextVariant.Superfine,
-                            lighten = true,
-                            modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
-                        )
-                    }
-                }
-                ThingsLists(selected, scrollHere) { key -> goBack(Destination.Project(key)) }
-                ProjectTree(snapshot, selected, scrollHere, onPick = { uuid, _ -> goBack(Destination.Project(uuid)) })
-                Box(modifier = Modifier.padding(top = 1.5f.gridUnitsAsDp()))
-                if (view.overlaid.failures.isNotEmpty()) {
-                    MenuItem("Problems (${view.overlaid.failures.size})") { goBack(Destination.Problems) }
-                }
-                MenuItem("Settings") { goBack(Destination.Settings) }
-            }
-        }
-    }
-
-    @Composable
-    private fun MenuItem(label: String, onClick: () -> Unit) {
-        LightText(
-            text = label,
-            variant = LightTextVariant.Copy,
-            lighten = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .lightClickable(onClick = onClick)
-                .padding(vertical = 0.6f.gridUnitsAsDp()),
-        )
-    }
-}
-
-/** Picks a project or one of Things' lists; returns its uuid (or [ThingsList.key]). */
-class ProjectPickerScreen(
-    sealedActivity: SealedLightActivity,
-    private val title: String,
-    private val selected: String?,
-) : ThingsScreen<String, PlainViewModel<String>>(sealedActivity) {
-
-    @Suppress("UNCHECKED_CAST")
-    override val viewModelClass = PlainViewModel::class.java as Class<PlainViewModel<String>>
-    override fun createViewModel() = PlainViewModel<String>()
-
-    @Composable
-    override fun Content() {
-        val view by Sync.view.collectAsState()
-        val (scroll, scrollHere) = rememberScrollToSelected()
-        ScreenScaffold {
-            BackTopBar(title = title, onBack = { goBack() })
-            LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp()), scrollState = scroll) {
-                ThingsLists(selected, scrollHere) { key -> goBack(key) }
-                ProjectTree(view.cached?.snapshot ?: Snapshot(), selected, scrollHere, onPick = { uuid, _ -> goBack(uuid) })
-            }
-        }
     }
 }
