@@ -5,8 +5,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import java.io.File
 
 /** On disk: the email in plain text; the password and history key sealed with [TokenCipher]. */
@@ -26,7 +24,7 @@ private data class StoredConfig(
  * files alone doesn't reveal them. All access is synchronized: sync runs on background threads.
  */
 object ConfigStore {
-    /** 2: Things Cloud account (1 held the relay's address and token). */
+    /** 2: Things Cloud account. */
     private const val VERSION = 2
     private var cipher: TokenCipher? = null
     private var file: VersionedJsonFile<StoredConfig>? = null
@@ -43,12 +41,8 @@ object ConfigStore {
     fun init(filesDir: File, tokenCipher: TokenCipher = KeystoreTokenCipher()) = synchronized(this) {
         if (file != null) return@synchronized
         cipher = tokenCipher
-        file = VersionedJsonFile(File(filesDir, "config.json"), StoredConfig.serializer(), VERSION, ::migrate)
+        file = VersionedJsonFile(File(filesDir, "config.json"), StoredConfig.serializer(), VERSION)
     }
-
-    /** From version 1 keep only the home project: the relay's token means nothing to Things Cloud. */
-    private fun migrate(fromVersion: Int, data: JsonElement): JsonElement? =
-        if (fromVersion == 1 && data is JsonObject) JsonObject(data.filterKeys { it == "homeProject" }) else null
 
     private fun load() {
         if (loaded) return

@@ -23,9 +23,9 @@ data class CachedState(
 
 /** [SyncStore] on versioned JSON files in the tool's private storage. */
 class FileSyncStore(filesDir: File) : SyncStore {
-    private val queueFile = VersionedJsonFile(File(filesDir, "queue.json"), LocalQueue.serializer(), LocalQueue.VERSION, LocalQueue::migrate)
+    private val queueFile = VersionedJsonFile(File(filesDir, "queue.json"), LocalQueue.serializer(), LocalQueue.VERSION)
 
-    /** 2: just the snapshot (1 was the relay's reply). An older one is dropped; the next sync rebuilds it. */
+    /** An older version is dropped; the next sync rebuilds it. */
     private val stateFile = VersionedJsonFile(File(filesDir, "state.json"), CachedState.serializer(), 2)
 
     override fun loadQueue() = queueFile.read() ?: LocalQueue()

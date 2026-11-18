@@ -3,7 +3,6 @@ package com.trentcowden.things
 import com.trentcowden.things.model.Area
 import com.trentcowden.things.cloud.CloudAccount
 import com.trentcowden.things.model.Project
-import com.trentcowden.things.cloud.Ids
 import com.trentcowden.things.model.Change
 import com.trentcowden.things.model.MoveTarget
 import com.trentcowden.things.model.Ordering
@@ -239,19 +238,6 @@ class StorageTest {
     }
 
     @Test
-    fun `settings from the relay days give way to the home project only`() {
-        val dir = tempDir()
-        File(dir, "config.json").writeText(
-            """{"version":1,"data":{"serverUrl":"https://todos.example.com","sealedToken":"x","homeProject":"P9"}}""",
-        )
-        ConfigStore.resetForTest()
-        ConfigStore.init(dir, FakeCipher)
-        assertEquals("P9", ConfigStore.homeProject)
-        assertFalse(ConfigStore.hasAccount)
-        ConfigStore.resetForTest()
-    }
-
-    @Test
     fun `queue and state round-trip through files`() {
         val dir = tempDir()
         val store = FileSyncStore(dir)
@@ -272,29 +258,12 @@ class StorageTest {
     }
 
     @Test
-    fun `a queue from the relay days keeps its unsent changes, with real ids`() {
+    fun `files from an older version are dropped, not misread`() {
         val dir = tempDir()
-        File(dir, "queue.json").writeText(
-            """{"version":1,"data":{"ops":[
-              {"id":"add1","kind":"add","createdAt":1,"title":"Milk","when":"today"},
-              {"id":"c1","kind":"complete","createdAt":2,"task":"op:add1","sentAt":3,"status":"applied"},
-              {"id":"u1","kind":"update","createdAt":4,"task":"op:add1","notes":"2%","attempted":true},
-              {"id":"x1","kind":"complete","createdAt":5,"task":"A","cancelled":true},
-              {"id":"f1","kind":"complete","createdAt":6,"task":"A","status":"failed","error":"gone"},
-              {"id":"m1","kind":"move","createdAt":7,"positions":{"op:add1":5,"B":6},"ordering":"today","task":"B","section":"evening"},
-              {"id":"t1","kind":"tag","action":"rename","createdAt":8,"item":"T","title":"Errands"}
-            ],"ignored":{"z":1},"aliases":{"add1":"X"}}}""",
-        )
-        val milk = Ids.forOp("add1")
-        assertEquals(
-            listOf(
-                LocalOp("add1", 1, Change.Add("Milk", today = true)),
-                LocalOp("u1", 4, Change.Edit(milk, notes = "2%"), attempted = true),
-                LocalOp("m1", 7, Change.Reorder(mapOf(milk to 5, "B" to 6), Ordering.TODAY, "B", MoveTarget.EVENING)),
-                LocalOp("t1", 8, Change.RenameTag("T", "Errands")),
-            ),
-            FileSyncStore(dir).loadQueue().ops,
-            "sent, undone and refused ones dropped",
-        )
+        File(dir, "queue.json").writeText("""{"version":1,"data":{"ops":[{"id":"1","kind":"add","title":"Milk"}]}}""")
+        File(dir, "state.json").writeText("""{"version":1,"data":{"tasks":[]}}""")
+        val store = FileSyncStore(dir)
+        assertEquals(LocalQueue(), store.loadQueue())
+        assertNull(store.loadState())
     }
 }
