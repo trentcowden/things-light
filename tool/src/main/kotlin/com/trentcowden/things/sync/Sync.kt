@@ -1,9 +1,11 @@
 package com.trentcowden.things.sync
 
+import com.thelightphone.sdk.LightNotifications
 import com.trentcowden.things.cloud.CloudClient
 import com.trentcowden.things.cloud.ThingsCloud
 import com.trentcowden.things.cloud.Download
 import com.trentcowden.things.cloud.FileHistoryStore
+import com.trentcowden.things.notify.Notices
 import com.trentcowden.things.storage.ConfigStore
 import com.trentcowden.things.storage.FileSyncStore
 import kotlinx.coroutines.CoroutineScope
@@ -46,11 +48,12 @@ object Sync {
 
     /** Called by every screen (there's no Application class in a Light tool); cheap after the first. */
     @Synchronized
-    fun init(filesDir: File) {
+    fun init(filesDir: File, notifications: LightNotifications) {
         if (::engine.isInitialized) return
         ConfigStore.init(filesDir)
         cloud = ThingsCloud(CloudClient(), FileHistoryStore(filesDir), { ConfigStore.account }, ConfigStore::setHistoryKey)
         engine = SyncEngine(cloud, FileSyncStore(filesDir))
+        Notices.init(filesDir, notifications, engine.view, scope)
         scope.launch {
             // One sync at a time; requests made meanwhile collapse into one more run.
             for (r in requests) engine.sync()

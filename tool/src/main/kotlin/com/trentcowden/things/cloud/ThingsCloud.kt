@@ -30,8 +30,8 @@ interface HistoryStore {
 data class StoredHistory(val account: String, val history: CloudHistory)
 
 class FileHistoryStore(filesDir: File) : HistoryStore {
-    /** 2: tags' parents (pn) kept. A new version reads the whole history again, once. */
-    private val file = VersionedJsonFile(File(filesDir, "cloud.json"), StoredHistory.serializer(), 2)
+    /** 2: tags' parents (pn) kept. 3: reminder times (ato) kept. A new version reads the whole history again, once. */
+    private val file = VersionedJsonFile(File(filesDir, "cloud.json"), StoredHistory.serializer(), 3)
     override fun load() = file.read()
     override fun save(history: StoredHistory) {
         file.write(history)

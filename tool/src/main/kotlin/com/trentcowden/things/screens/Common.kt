@@ -1,5 +1,6 @@
 package com.trentcowden.things.screens
 
+import android.Manifest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -19,6 +21,7 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.rememberKeyboardOptions
+import com.thelightphone.sdk.rememberPermissionRequestLauncher
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightText
@@ -31,6 +34,7 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarButton
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
+import com.trentcowden.things.notify.Notices
 import com.trentcowden.things.sync.Sync
 
 /**
@@ -43,7 +47,8 @@ abstract class ThingsScreen<R, VM : LightViewModel<R>>(sealedActivity: SealedLig
 
     override fun willShow() {
         super.willShow()
-        Sync.init(lightContext.filesDir)
+        Sync.init(lightContext.filesDir, lightContext.notifications)
+        Notices.attach(lightContext.notifications)
         Sync.screenVisible()
     }
 
@@ -53,19 +58,36 @@ abstract class ThingsScreen<R, VM : LightViewModel<R>>(sealedActivity: SealedLig
     }
 }
 
-/** Theme + background every screen shares (LightActivity doesn't theme screens itself). */
+/**
+ * Theme + background every screen shares (LightActivity doesn't theme screens itself), with a
+ * reminder that has gone off shown over the screen. Asks once for permission to post
+ * notifications (the home screen's * and reminders need it).
+ */
 @Composable
 fun ScreenScaffold(content: @Composable ColumnScope.() -> Unit) {
     val themeColors by LightThemeController.colors.collectAsState()
+    val due by Notices.due.collectAsState()
+    val notificationsLauncher = rememberPermissionRequestLauncher(Manifest.permission.POST_NOTIFICATIONS)
+    LaunchedEffect(notificationsLauncher) {
+        if (notificationsLauncher == null || askedForNotifications || Notices.canPostNotifications()) return@LaunchedEffect
+        askedForNotifications = true
+        notificationsLauncher.launch()
+    }
     LightTheme(colors = themeColors) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(LightThemeTokens.colors.background),
-            content = content,
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LightThemeTokens.colors.background),
+                content = content,
+            )
+            due.firstOrNull()?.let { ReminderPanel(it) }
+        }
     }
 }
+
+/** Asked this run of the tool: once is enough, and asking on every screen would nag. */
+private var askedForNotifications = false
 
 /** Top bar with a back arrow and a title (and optionally a button on the right): the stock Light sub-screen header. */
 @Composable

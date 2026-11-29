@@ -93,6 +93,7 @@ fun buildSnapshot(objects: Map<String, CloudObject>, today: LocalDate, generated
             evening = s.evening,
             startDate = s.startDate?.toString(),
             deadline = o.day("dd")?.toString(),
+            reminder = if (o.has("ato")) o.int("ato") else null,
             project = project,
             projectTitle = project?.let { tasks[it]?.text("tt") },
             area = o.first("ar"),

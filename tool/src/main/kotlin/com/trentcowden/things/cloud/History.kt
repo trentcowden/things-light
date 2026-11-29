@@ -35,12 +35,13 @@ data class CloudHistory(
  * 3 done), tr trashed, st start (0 Inbox, 1 Anytime, 2 Someday), sr start date, tir date it's
  * shown in Today, sb evening, tt title, ix position, ti position in Today, pr project, ar area,
  * agr heading, ts (checklist item's) to-do, tg tags, dd deadline, rr repeat rule (repeating
- * template), sp completion date, lt in the Inbox, pn a tag's parent tag. Keeping a new field
+ * template), sp completion date, lt in the Inbox, pn a tag's parent tag, ato reminder time
+ * (seconds after midnight, local time, on the start date). Keeping a new field
  * means bumping FileHistoryStore's version, so the history is read again with it.
  */
 val KEPT_FIELDS = setOf(
     "tp", "ss", "tr", "st", "sr", "tir", "sb", "tt", "ix", "ti", "pr", "ar", "agr", "ts", "tg",
-    "dd", "rr", "sp", "lt",
+    "dd", "rr", "sp", "lt", "ato",
     // Tags: the tag a tag is nested under.
     "pn",
 )

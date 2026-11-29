@@ -18,6 +18,8 @@ data class Task(
     val startDate: String? = null,
     /** YYYY-MM-DD, if it has one. */
     val deadline: String? = null,
+    /** When its reminder goes off on [startDate]: seconds after local midnight. Null if it has none. */
+    val reminder: Int? = null,
     val project: String? = null,
     val projectTitle: String? = null,
     val area: String? = null,

@@ -16,7 +16,9 @@ It talks straight to your Things Cloud account, the same way Things on a Mac or 
 - Repeating to-dos show when they next come up, but are read-only (completing the template would end the repeat)
 - **Works offline**: the last state is kept on the phone, changes show at once, and ones made without signal go when it's back
 - A quiet line at the bottom when something's worth knowing ("Offline · 2 changes waiting"). Changes Things refused are listed under **Problems**, with the reason, so nothing vanishes silently
-- No background activity: it syncs when opened, when you come back to it, after a change, and once a minute while it's on screen
+- **Reminders**: a to-do's Things reminder brings the tool forward at that time (screen on), showing the to-do until you press **OK** (it comes back each time the screen turns off until then). The reminder's time shows on the to-do, next to **When**
+- **The home screen's \*** next to Things while Today has to-dos, as of the last time the tool ran
+- No background syncing: it syncs when opened, when you come back to it, after a change, and once a minute while it's on screen. Reminders are set as alarms on the phone, so they go off without signal or the tool open
 
 ## Setup
 
@@ -48,6 +50,7 @@ Both real-world checks change only items titled "things-light test (safe to dele
 - `model/`: what the screens show (`Snapshot`, `Task`, `Heading`, `Tag`…), the changes made on the phone (`Change`), and errors
 - `cloud/`: Things Cloud: the HTTP client, history replay, ids, rebuilding the account (`Snapshot.kt`), and turning each `Change` into what Things writes (`Writes.kt`). `ThingsCloud` ties them together
 - `sync/`: `SyncEngine` (the queue and the round trip), `Overlay` (account + queued changes → what's shown; pure), `Sync` (when it runs), `Lists` (Things' lists, project sections, labels), `Reorder` (moving to-dos and headings)
+- `notify/`: the home screen's \* and reminders (`Notices`, with the planning in `Reminders.kt`), and the entry point alerts arrive through
 - `storage/`: versioned JSON files (the queue, the last state) and the Keystore-sealed account
 - `screens/`: one file per screen, plus shared rows and pickers
 

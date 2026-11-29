@@ -30,6 +30,8 @@ import com.trentcowden.things.sync.Sync
 import com.trentcowden.things.sync.TodoItem
 import com.trentcowden.things.sync.dayLabel
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.LocalTime
 
 /** Width of the column holding a checklist item's circle. */
 private const val CHECK_GUTTER = 1.9f
@@ -313,13 +315,22 @@ class TodoScreen(
     }
 }
 
-/** How a to-do's schedule reads: "Today", "This Evening", "Fri, Nov 20", "Someday", "Anytime". */
-fun whenLabel(t: Task, today: LocalDate = LocalDate.now()): String = when (t.list) {
-    "today" -> if (t.evening) "This Evening" else "Today"
-    "upcoming" -> t.startDate?.let { dayLabel(it, today) } ?: "Later"
-    "someday" -> "Someday"
-    else -> "Anytime"
+/**
+ * How a to-do's schedule reads: "Today", "This Evening", "Fri, Nov 20", "Someday", "Anytime",
+ * with its reminder's time if it has one: "Today · 4:30 PM".
+ */
+fun whenLabel(t: Task, today: LocalDate = LocalDate.now()): String {
+    val day = when (t.list) {
+        "today" -> if (t.evening) "This Evening" else "Today"
+        "upcoming" -> t.startDate?.let { dayLabel(it, today) } ?: "Later"
+        "someday" -> "Someday"
+        else -> "Anytime"
+    }
+    val reminder = t.reminder?.takeIf { t.startDate != null && !t.repeating } ?: return day
+    return "$day · ${LocalTime.ofSecondOfDay(reminder.mod(86_400).toLong()).format(REMINDER_TIME)}"
 }
+
+private val REMINDER_TIME = DateTimeFormatter.ofPattern("h:mm a")
 
 /** "Due Friday", "Due Mon, Nov 24", "Due today", "Overdue: Mon, Nov 10". */
 fun deadlineLabel(deadline: String, today: LocalDate = LocalDate.now()): String {
