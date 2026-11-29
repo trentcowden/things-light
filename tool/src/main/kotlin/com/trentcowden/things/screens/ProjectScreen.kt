@@ -371,7 +371,7 @@ class ProjectScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, Pr
 
     /** A new heading, at the bottom of [project]; selected, so the arrows can move it into place. */
     private fun newHeading(project: String) {
-        navigateTo(screenFactory = { TextEditorScreen(it, EditorRequest("New heading", "", initialCaps = true, submitLabel = "ADD", variant = LightTextVariant.Paragraph, singleLine = false)) }) { typed ->
+        navigateTo(screenFactory = { TextEditorScreen(it, EditorRequest("New heading", "", submitLabel = "ADD", variant = LightTextVariant.Paragraph, singleLine = false)) }) { typed ->
             val title = oneLine(typed)
             if (title.isNotEmpty()) {
                 viewModel.selected.value = Sync.engine.addHeading(project, title)

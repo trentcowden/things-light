@@ -95,7 +95,8 @@ fun ColumnScope.CenteredMessage(text: String) {
 data class EditorRequest(
     val title: String,
     val initialValue: String,
-    val initialCaps: Boolean = false,
+    /** Capitalizes the start of each sentence. */
+    val autoCapitalize: Boolean = true,
     val submitLabel: String = "DONE",
     val singleLine: Boolean = true,
     val variant: LightTextVariant = LightTextVariant.Heading,
@@ -132,7 +133,7 @@ class TextEditorScreen(
                 modifier = Modifier.background(LightThemeTokens.colors.background),
                 submitLabel = request.submitLabel,
                 singleLine = request.singleLine,
-                initialCaps = request.initialCaps,
+                autoCapitalize = request.autoCapitalize,
                 inputVariant = request.variant,
                 // [trash]  SAVE  [x]: delete, save, or close without saving.
                 leftBottomBarItem = if (request.deletable) {

@@ -44,7 +44,7 @@ fun tagTree(tags: List<Tag>): List<Pair<Tag, Int>> {
 }
 
 /** The editor for a new tag's name. */
-private val NEW_TAG = EditorRequest("New tag", "", initialCaps = true, submitLabel = "ADD", variant = LightTextVariant.Paragraph)
+private val NEW_TAG = EditorRequest("New tag", "", submitLabel = "ADD", variant = LightTextVariant.Paragraph)
 
 /** Adds tag [typed] (if not blank); its id, or null. */
 private fun addTag(typed: String): String? = oneLine(typed).takeIf { it.isNotEmpty() }?.let { title ->

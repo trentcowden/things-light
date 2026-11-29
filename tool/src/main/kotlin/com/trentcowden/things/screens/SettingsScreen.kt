@@ -44,7 +44,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, S
             LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp())) {
                 // Things Cloud sign-in: the same email and password as Things on the Mac or iPhone.
                 Action("Things account", ConfigStore.email ?: "Not set · tap to enter") {
-                    edit(EditorRequest("Things Cloud email", ConfigStore.email.orEmpty(), submitLabel = "SAVE")) {
+                    edit(EditorRequest("Things Cloud email", ConfigStore.email.orEmpty(), autoCapitalize = false, submitLabel = "SAVE")) {
                         if (it.isNotBlank() && it.trim() != ConfigStore.email) {
                             ConfigStore.setEmail(it)
                             Sync.accountChanged()
@@ -52,7 +52,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : ThingsScreen<Unit, S
                     }
                 }
                 Action("Password", if (ConfigStore.account != null) "Saved · tap to replace" else "Not set · tap to enter") {
-                    edit(EditorRequest("Things Cloud password", "", submitLabel = "SAVE")) {
+                    edit(EditorRequest("Things Cloud password", "", autoCapitalize = false, submitLabel = "SAVE")) {
                         if (it.isNotEmpty()) {
                             ConfigStore.setPassword(it)
                             Sync.accountChanged()

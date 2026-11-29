@@ -41,7 +41,6 @@ class AddScreen(
                 // Multi-line and scrolling, like the notes editor, so a long title stays readable.
                 singleLine = false,
                 inputVariant = LightTextVariant.Paragraph,
-                initialCaps = true,
             )
         }
     }

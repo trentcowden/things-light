@@ -208,7 +208,7 @@ class TodoScreen(
 
     private fun addChecklistItem(item: TodoItem) {
         navigateTo(screenFactory = {
-            TextEditorScreen(it, EditorRequest("Checklist item", "", initialCaps = true, submitLabel = "ADD", variant = LightTextVariant.Paragraph))
+            TextEditorScreen(it, EditorRequest("Checklist item", "", submitLabel = "ADD", variant = LightTextVariant.Paragraph))
         }) { title ->
             if (title.trim().isNotEmpty()) {
                 Sync.engine.addChecklistItem(item, title)
