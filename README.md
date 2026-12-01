@@ -4,6 +4,14 @@ An unofficial [Things](https://culturedcode.com/things/) client for the Light Ph
 
 It syncs with Things Cloud directly, so changes show up on your Mac and iPhone within moments. Things Cloud has no public API. This uses the same protocol Things does and writes each change the way Things would.
 
+<p>
+  <img src="screenshots/lists.png" width="160" alt="Things' lists">
+  <img src="screenshots/project.png" width="160" alt="A project with headings">
+  <img src="screenshots/todo.png" width="160" alt="A to-do with notes and a checklist">
+  <img src="screenshots/todo-lower.png" width="160" alt="A to-do's When, Reminder and Deadline">
+  <img src="screenshots/when.png" width="160" alt="Choosing When">
+</p>
+
 ## Features
 
 - Inbox, Today and This Evening, Upcoming, Anytime, Someday, and your projects grouped by area.
