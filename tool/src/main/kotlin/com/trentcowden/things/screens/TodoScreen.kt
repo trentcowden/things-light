@@ -30,6 +30,7 @@ import com.trentcowden.things.sync.Sync
 import com.trentcowden.things.sync.TodoItem
 import com.trentcowden.things.sync.dayLabel
 import java.time.LocalDate
+import java.util.Locale
 import java.time.format.DateTimeFormatter
 import java.time.LocalTime
 
@@ -75,7 +76,7 @@ class TodoScreen(
             }
             val t = item.task
             val editable = !t.repeating
-            LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2f.gridUnitsAsDp())) {
+            LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp())) {
                 Field(null, t.title.ifBlank { "Untitled" }, LightTextVariant.Copy, onClick = if (editable) ({ editTitle(item) }) else null)
                 val longNotes = t.notes.length >= NOTES_LIMIT
                 // Like the checklist: no heading until there are notes, just a quiet way to add some.
@@ -123,6 +124,14 @@ class TodoScreen(
                     Field("When", whenLabel(t), LightTextVariant.Copy, onClick = if (editable) ({ pickWhen(item) }) else null)
                 } else if (editable) {
                     AddLine("Add when") { pickWhen(item) }
+                }
+                // Only with a date, as in Things; no heading until it has one.
+                if (t.startDate != null && !t.repeating) {
+                    if (t.reminder != null) {
+                        Field("Reminder", reminderLabel(t.reminder), LightTextVariant.Copy, onClick = if (editable) ({ pickReminder(item) }) else null)
+                    } else if (editable) {
+                        AddLine("Add reminder") { pickReminder(item) }
+                    }
                 }
                 // Like When: no heading until there's a deadline.
                 if (t.deadline != null) {
@@ -306,6 +315,15 @@ class TodoScreen(
         }
     }
 
+    private fun pickReminder(item: TodoItem) {
+        navigateTo(screenFactory = { ReminderScreen(it, current = item.task.reminder) }) { seconds ->
+            if (seconds != (item.task.reminder ?: Change.NO_REMINDER)) {
+                Sync.engine.update(item, reminder = seconds)
+                Sync.changed()
+            }
+        }
+    }
+
     private fun pickWhen(item: TodoItem) {
         // Anytime (no date) is the default, so it's not a choice: the trash clears back to it.
         navigateTo(screenFactory = { WhenScreen(it, clearable = item.task.list != "anytime" && item.task.list != "inbox") }) { whenValue ->
@@ -315,22 +333,18 @@ class TodoScreen(
     }
 }
 
-/**
- * How a to-do's schedule reads: "Today", "This Evening", "Fri, Nov 20", "Someday", "Anytime",
- * with its reminder's time if it has one: "Today · 4:30 PM".
- */
-fun whenLabel(t: Task, today: LocalDate = LocalDate.now()): String {
-    val day = when (t.list) {
-        "today" -> if (t.evening) "This Evening" else "Today"
-        "upcoming" -> t.startDate?.let { dayLabel(it, today) } ?: "Later"
-        "someday" -> "Someday"
-        else -> "Anytime"
-    }
-    val reminder = t.reminder?.takeIf { t.startDate != null && !t.repeating } ?: return day
-    return "$day · ${LocalTime.ofSecondOfDay(reminder.mod(86_400).toLong()).format(REMINDER_TIME)}"
+/** How a to-do's schedule reads: "Today", "This Evening", "Fri, Nov 20", "Someday", "Anytime". */
+fun whenLabel(t: Task, today: LocalDate = LocalDate.now()): String = when (t.list) {
+    "today" -> if (t.evening) "This Evening" else "Today"
+    "upcoming" -> t.startDate?.let { dayLabel(it, today) } ?: "Later"
+    "someday" -> "Someday"
+    else -> "Anytime"
 }
 
-private val REMINDER_TIME = DateTimeFormatter.ofPattern("h:mm a")
+/** A reminder's time (seconds after midnight): "4:30 PM". */
+fun reminderLabel(seconds: Int): String = LocalTime.ofSecondOfDay(seconds.mod(86_400).toLong()).format(REMINDER_TIME)
+
+private val REMINDER_TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
 /** "Due Friday", "Due Mon, Nov 24", "Due today", "Overdue: Mon, Nov 10". */
 fun deadlineLabel(deadline: String, today: LocalDate = LocalDate.now()): String {

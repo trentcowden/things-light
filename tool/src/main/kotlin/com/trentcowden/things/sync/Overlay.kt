@@ -155,6 +155,9 @@ fun overlay(snapshot: Snapshot?, queue: LocalQueue, today: LocalDate = LocalDate
                 c.deadline?.let { t = withDeadline(t, it.ifEmpty { null }, today) }
                 c.tags?.let { ids -> t = t.copy(tagIds = ids.filter { it in tags }) }
                 c.moveTo?.let { to -> t = movedTo(t, to, c.moveToTitle ?: projectTitles[to] ?: areaTitles[to], isArea = to in areaTitles) }
+                c.reminder?.let { r -> t = t.copy(reminder = r.takeIf { it != Change.NO_REMINDER && t.startDate != null }) }
+                // Losing its date loses its reminder, as in Things.
+                if (t.startDate == null) t = t.copy(reminder = null)
                 t
             }
             is Change.Trash -> items.remove(c.task)

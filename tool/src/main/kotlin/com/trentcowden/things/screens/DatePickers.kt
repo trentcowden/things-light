@@ -17,6 +17,7 @@ import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.trentcowden.things.model.Change
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -192,6 +193,82 @@ class DayScreen(sealedActivity: SealedLightActivity, private val month: YearMont
                         modifier = Modifier
                             .fillMaxWidth()
                             .lightClickable { goBack(date.toString()) }
+                            .padding(vertical = 0.6f.gridUnitsAsDp()),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Picks a reminder's time: the hour, then the minutes ([MinuteScreen]). Returns seconds after
+ * midnight, or [Change.NO_REMINDER] (the trash) to remove it. Opens at [current]'s hour, else 9 AM.
+ */
+class ReminderScreen(
+    sealedActivity: SealedLightActivity,
+    /** The reminder it has, if any (seconds after midnight): shows the trash, which removes it. */
+    private val current: Int?,
+) : ThingsScreen<Int, PlainViewModel<Int>>(sealedActivity) {
+
+    @Suppress("UNCHECKED_CAST")
+    override val viewModelClass = PlainViewModel::class.java as Class<PlainViewModel<Int>>
+    override fun createViewModel() = PlainViewModel<Int>()
+
+    @Composable
+    override fun Content() {
+        val (scroll, scrollHere) = rememberScrollToSelected()
+        val openAt = current?.let { it / 3600 } ?: 9
+        ScreenScaffold {
+            BackTopBar(
+                title = "Reminder",
+                onBack = { goBack() },
+                rightButton = if (current != null) {
+                    LightBarButton.LightIcon(icon = LightIcons.TRASH, onClick = { goBack(Change.NO_REMINDER) }, contentDescription = "Remove reminder")
+                } else {
+                    null
+                },
+            )
+            LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp()), scrollState = scroll) {
+                for (hour in 0..23) {
+                    LightText(
+                        text = LocalTime.of(hour, 0).format(HOUR),
+                        variant = LightTextVariant.Copy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (hour == openAt) scrollHere else Modifier)
+                            .lightClickable { navigateTo(screenFactory = { MinuteScreen(it, hour) }) { seconds -> goBack(seconds) } }
+                            .padding(vertical = 0.6f.gridUnitsAsDp()),
+                    )
+                }
+            }
+        }
+    }
+
+    private companion object {
+        val HOUR: DateTimeFormatter = DateTimeFormatter.ofPattern("h a", Locale.US)
+    }
+}
+
+/** The minutes of [hour], five at a time. Returns seconds after midnight. */
+class MinuteScreen(sealedActivity: SealedLightActivity, private val hour: Int) : ThingsScreen<Int, PlainViewModel<Int>>(sealedActivity) {
+    @Suppress("UNCHECKED_CAST")
+    override val viewModelClass = PlainViewModel::class.java as Class<PlainViewModel<Int>>
+    override fun createViewModel() = PlainViewModel<Int>()
+
+    @Composable
+    override fun Content() {
+        ScreenScaffold {
+            BackTopBar(title = LocalTime.of(hour, 0).format(DateTimeFormatter.ofPattern("h a", Locale.US)), onBack = { goBack() })
+            LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 2f.gridUnitsAsDp())) {
+                for (minute in 0..55 step 5) {
+                    val seconds = hour * 3600 + minute * 60
+                    LightText(
+                        text = reminderLabel(seconds),
+                        variant = LightTextVariant.Copy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .lightClickable { goBack(seconds) }
                             .padding(vertical = 0.6f.gridUnitsAsDp()),
                     )
                 }

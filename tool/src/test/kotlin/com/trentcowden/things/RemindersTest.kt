@@ -4,13 +4,23 @@ import com.trentcowden.things.cloud.CloudObject
 import com.trentcowden.things.cloud.buildSnapshot
 import com.trentcowden.things.cloud.dayEpoch
 import com.trentcowden.things.cloud.replay
+import com.trentcowden.things.cloud.Writes
+import com.trentcowden.things.model.Change
+import com.trentcowden.things.model.RejectedException
+import com.trentcowden.things.model.Snapshot
+import com.trentcowden.things.storage.LocalOp
+import com.trentcowden.things.storage.LocalQueue
+import com.trentcowden.things.sync.overlay
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import com.trentcowden.things.model.Task
 import com.trentcowden.things.notify.Reminder
 import com.trentcowden.things.notify.dueReminders
 import com.trentcowden.things.notify.plannedReminders
 import com.trentcowden.things.notify.reconcileReminders
 import com.trentcowden.things.notify.todayHasTodos
-import com.trentcowden.things.screens.whenLabel
+import com.trentcowden.things.screens.reminderLabel
 import com.trentcowden.things.sync.TodoItem
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -19,6 +29,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -140,9 +151,65 @@ class RemindersTest {
     }
 
     @Test
-    fun `the When field shows the reminder's time`() {
-        val today = LocalDate.parse("2026-11-17")
-        assertEquals("Today · 4:30 PM", whenLabel(item("a").task, today))
-        assertEquals("Today", whenLabel(item("a", reminder = null).task, today))
+    fun `a reminder's time reads as Things shows it`() {
+        assertEquals("4:30 PM", reminderLabel(16 * 3600 + 30 * 60))
+        assertEquals("12:05 AM", reminderLabel(5 * 60))
+    }
+
+    // ---- Setting one on the phone ----------------------------------------------------------
+
+    private val day = LocalDate.parse("2026-11-17")
+    private fun epoch(iso: String) = dayEpoch(LocalDate.parse(iso))
+    private val objects = HashMap<String, CloudObject>().also {
+        replay(
+            it,
+            listOf(
+                // Scheduled for the 19th, no reminder; scheduled with one at 4:30 PM; Anytime (no date).
+                Json.parseToJsonElement("""{"S":{"t":0,"e":"Task7","p":{"tp":0,"tt":"s","ss":0,"st":2,"sr":${epoch("2026-11-19")},"tir":${epoch("2026-11-19")}}}}""").jsonObject,
+                Json.parseToJsonElement("""{"R":{"t":0,"e":"Task7","p":{"tp":0,"tt":"r","ss":0,"st":2,"sr":${epoch("2026-11-19")},"tir":${epoch("2026-11-19")},"ato":59400}}}""").jsonObject,
+                Json.parseToJsonElement("""{"A":{"t":0,"e":"Task7","p":{"tp":0,"tt":"a","ss":0,"st":1}}}""").jsonObject,
+            ),
+        )
+    }
+
+    private fun write(change: Change.Edit): Map<String, JsonElement> =
+        Writes(objects, day, 5.0).itemsFor("2f1c5a8e-1b2c-4d5e-8f90-123456789abc", change)!!.getValue(change.task).getValue("p").jsonObject - "md"
+
+    @Test
+    fun `a reminder is written as Things writes one`() {
+        assertEquals(mapOf("ato" to JsonPrimitive(9 * 3600)), write(Change.Edit("S", reminder = 9 * 3600)))
+        assertEquals(mapOf("ato" to JsonPrimitive(8 * 3600)), write(Change.Edit("R", reminder = 8 * 3600)))
+        assertEquals(mapOf("ato" to JsonNull), write(Change.Edit("R", reminder = Change.NO_REMINDER)))
+    }
+
+    @Test
+    fun `a reminder needs a date`() {
+        assertFailsWith<RejectedException> { write(Change.Edit("A", reminder = 9 * 3600)) }
+        assertFailsWith<RejectedException> { write(Change.Edit("S", whenValue = "someday", reminder = 9 * 3600)) }
+        // Dated in the same change: fine.
+        assertEquals(JsonPrimitive(9 * 3600), write(Change.Edit("A", whenValue = "today", reminder = 9 * 3600))["ato"])
+    }
+
+    @Test
+    fun `losing its date loses its reminder, as in Things`() {
+        assertEquals(JsonNull, write(Change.Edit("R", whenValue = "anytime"))["ato"])
+        assertEquals(JsonNull, write(Change.Edit("R", whenValue = "someday"))["ato"])
+        assertEquals(JsonNull, write(Change.Edit("R", moveTo = Change.INBOX))["ato"])
+        // A new date keeps it (Things doesn't write it); without one there's nothing to clear.
+        assertFalse("ato" in write(Change.Edit("R", whenValue = "tomorrow")))
+        assertFalse("ato" in write(Change.Edit("S", whenValue = "anytime")))
+    }
+
+    @Test
+    fun `a reminder set on the phone shows at once, and goes with the date`() {
+        val t = Task("T", list = "upcoming", startDate = "2026-11-19")
+        fun shown(vararg changes: Change) =
+            overlay(Snapshot(tasks = listOf(t)), LocalQueue(changes.mapIndexed { i, c -> LocalOp("$i", 0, c) }), day).items.single().task
+        assertEquals(9 * 3600, shown(Change.Edit("T", reminder = 9 * 3600)).reminder)
+        assertEquals(null, shown(Change.Edit("T", reminder = 9 * 3600), Change.Edit("T", reminder = Change.NO_REMINDER)).reminder)
+        assertEquals(null, shown(Change.Edit("T", reminder = 9 * 3600), Change.Edit("T", whenValue = "someday")).reminder)
+        assertEquals(9 * 3600, shown(Change.Edit("T", reminder = 9 * 3600), Change.Edit("T", whenValue = "tomorrow")).reminder)
+        assertEquals(null, overlay(Snapshot(tasks = listOf(t.copy(startDate = null, list = "anytime"))),
+            LocalQueue(listOf(LocalOp("0", 0, Change.Edit("T", reminder = 9 * 3600)))), day).items.single().task.reminder, "no date, no reminder")
     }
 }

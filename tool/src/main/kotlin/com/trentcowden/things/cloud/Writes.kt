@@ -99,6 +99,19 @@ internal class Writes(
             }
         }
         c.moveTo?.let { fields.putAll(moveTo(id, it)) }
+        val undated = if ("sr" in fields) fields["sr"] == null else !objects.getValue(id).has("sr")
+        when (val r = c.reminder) {
+            // A reminder, as Things writes one: ato, the time on its start date.
+            null -> if ("sr" in fields && undated && objects.getValue(id).has("ato")) {
+                fields["ato"] = null // losing its date loses its reminder, as in Things
+            }
+            Change.NO_REMINDER -> fields["ato"] = null
+            else -> {
+                if (r !in 0 until 86_400) throw RejectedException("Unknown reminder time.")
+                if (undated) throw RejectedException("A reminder needs a date: set When first.")
+                fields["ato"] = r
+            }
+        }
         // Its tags, as Things writes them: tg, the ones still in Things.
         c.tags?.let { tags -> fields["tg"] = tags.filter { objects[it]?.kind == "Tag" }.distinct() }
         if (fields.isEmpty()) return null

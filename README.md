@@ -1,66 +1,65 @@
 # Things for Light Phone
 
-A calm [Things](https://culturedcode.com/things/) companion for the Light Phone III, built with the [light-sdk](https://github.com/lightphone/light-sdk). See your to-dos, tick them off, jot down new ones and keep them organised, with or without signal.
+An unofficial [Things](https://culturedcode.com/things/) client for the Light Phone III, built on the [light-sdk](https://github.com/lightphone/light-sdk).
 
-It talks straight to your Things Cloud account, the same way Things on a Mac or iPhone does, so changes show up on your other devices within moments. Things Cloud has no public API: this uses the protocol Things itself uses, and writes every change in the same shape Things does (see [How it's checked](#how-its-checked)).
+It syncs with Things Cloud directly, so changes show up on your Mac and iPhone within moments. Things Cloud has no public API. This uses the same protocol Things does and writes each change the way Things would.
 
 ## Features
 
-- **Things' lists**: Inbox, Today (with This Evening), Upcoming by day, Anytime and Someday, then every project, grouped by area as in Things' sidebar. Opens to a project or list of your choice (Settings → **Start in**)
-- A project shows its open to-dos in Things' order under their headings (empty headings too). Scheduled and Someday to-dos are behind a quiet **Show later items**, as in Things
-- **Tap the circle to complete a to-do**; it stays crossed out for two seconds (tap again to undo), then goes. **Tap the to-do itself to open it**
-- On a to-do: title, notes, checklist (add, tick, rename, delete), **When** (today, this evening, any day in the next year, Someday), **Deadline**, **Tags**, **Move…** (another project, an area or the Inbox), and delete (to Things' Trash)
-- **Add** a to-do: into the project on screen, into Today from Today, else into the Inbox
-- **EDIT**: tap a to-do or heading and move it with ↑ ↓, across headings and into This Evening too. **NEW HEADING** adds one; tap a heading to rename or delete it (its to-dos move up, as in Things)
-- **Tags**: pick a to-do's tags (or make a new one) on the to-do; add, rename and delete them under Settings → **Tags**
-- Repeating to-dos show when they next come up, but are read-only (completing the template would end the repeat)
-- **Works offline**: the last state is kept on the phone, changes show at once, and ones made without signal go when it's back
-- A quiet line at the bottom when something's worth knowing ("Offline · 2 changes waiting"). Changes Things refused are listed under **Problems**, with the reason, so nothing vanishes silently
-- **Reminders**: a to-do's Things reminder brings the tool forward at that time (screen on), showing the to-do until you press **OK** (it comes back each time the screen turns off until then). The reminder's time shows on the to-do, next to **When**
-- **The home screen's \*** next to Things while Today has to-dos, as of the last time the tool ran
-- No background syncing: it syncs when opened, when you come back to it, after a change, and once a minute while it's on screen. Reminders are set as alarms on the phone, so they go off without signal or the tool open
+- Inbox, Today and This Evening, Upcoming, Anytime, Someday, and your projects grouped by area.
+- Projects show their to-dos under their headings, in Things' order. Scheduled and Someday to-dos are under **Show later items**.
+- Tap the circle to complete a to-do. Tap again within two seconds to undo.
+- Open a to-do to change its title, notes, checklist, When, reminder, deadline or tags, move it, or delete it.
+- New to-dos go into the project you're in, into Today if you're in Today, and otherwise into the Inbox.
+- **EDIT** reorders to-dos and headings and lets you add, rename or delete headings.
+- Reminders wake the phone and show the to-do until you press **OK**. They work without signal and without the tool open. Reminders you set here go to your other devices too.
+- A `*` next to Things on the home screen while Today has to-dos.
+- Works offline. Changes made without signal are sent once it's back. Anything Things rejects is listed under **Problems**.
+- Repeating to-dos are read-only until they come up, because completing the repeat itself would end it.
+- Settings has your tags and which list the tool opens to.
 
 ## Setup
 
-Settings → **Things account** and **Password**: the email and password you use for Things Cloud. The first sync downloads your account's history (a few seconds for most; about half a minute for a big one); after that, only what's new.
+In Settings, enter your Things Cloud email and password. The first sync downloads your account's history, which takes a few seconds (up to half a minute for a big account). After that it only fetches what's new.
 
 ## Privacy
 
-The tool talks only to Things Cloud (`cloud.culturedcode.com`), with your account. No analytics, no other services. Your password and Things Cloud's key for your account are stored encrypted with the phone's Android Keystore, in the tool's private storage; nothing else leaves the phone.
+The tool only talks to Things Cloud (`cloud.culturedcode.com`). No analytics. Your password and Things Cloud key are encrypted with the Android Keystore.
 
 ## How sync works
 
-- Things Cloud keeps an account as a history of changes. The tool reads it (all of it the first time, then just what's new), replays it to rebuild your to-dos, and adds a change to it for each one you make.
-- Each change made on the phone is a `Change` (one class per kind: add, complete, edit, reorder, add heading…) in a saved queue, shown at once on top of the last fetched state. A sync sends unsent changes in order, then fetches the account; once a fetch after a change shows it, it leaves the queue.
-- Anything made on the phone (a to-do, heading, tag or checklist item) gets the id it will have in Things when it's made, so later changes can refer to it before it's sent, and sending it again after a lost reply doesn't add it twice.
-- Undo drops a change that hasn't been tried yet; once it may be in Things, the opposite change is sent.
+Things Cloud stores an account as a history of changes. The tool downloads it, replays it to rebuild your lists, and adds to it for each change you make.
 
-## How it's checked
+Changes made on the phone go into a saved queue and show right away. Each sync sends what's queued, then fetches. A change leaves the queue once a fetch shows it. Anything created on the phone gets its Things id up front, so later changes can refer to it before it's sent, and resending after a lost reply won't make a duplicate. Undoing a change that may already be in Things sends the opposite change.
 
-- **Unit tests** (`./gradlew :tool:testDebugUnitTest`): history replay, every change's written shape, the overlay, the sync engine against a fake Things Cloud, lists, reordering, storage and migrations.
-- **Against the real Things Cloud** (`RealCloudTest`, with an account in `.env`, see `.env.example`): checks the account's history is still in the format the tool knows. With `THINGS_CLOUD_WRITE_TESTS=true`, it also makes every kind of change to a test to-do through the tool's own code and checks the rebuilt account shows it.
-- **Against Things for Mac** (`MacCheckTest`, by hand now and then: `./gradlew :tool:testDebugUnitTest -PmacCheck`): makes every kind of change and waits for Things for Mac, signed in to the same account, to show each one as meant, reading its database read-only. About 5-25 minutes, depending on how quickly the Mac syncs.
+It syncs when you open the tool, when you come back to it, after each change, and once a minute while it's on screen. It never syncs in the background.
 
-Both real-world checks change only items titled "things-light test (safe to delete)", and clean up after themselves.
+## Testing
 
-## Code layout
+- **Unit tests**: history replay, the shape of every write, the overlay, the sync engine against a fake Things Cloud, lists, reordering, storage and migrations.
+- **`RealCloudTest`**: checks a real account's history is still in a format the tool understands. Put credentials in `.env` (see `.env.example`). With `THINGS_CLOUD_WRITE_TESTS=true` it also makes every kind of change and checks the result.
+- **`MacCheckTest`** (`./gradlew :tool:testDebugUnitTest -PmacCheck`): makes every kind of change and waits for Things for Mac, on the same account, to show each one. Takes 5 to 25 minutes.
 
-`tool/src/main/kotlin/com/trentcowden/things/`:
+The real-world tests only touch items titled "things-light test (safe to delete)" and clean up after themselves.
 
-- `model/`: what the screens show (`Snapshot`, `Task`, `Heading`, `Tag`…), the changes made on the phone (`Change`), and errors
-- `cloud/`: Things Cloud: the HTTP client, history replay, ids, rebuilding the account (`Snapshot.kt`), and turning each `Change` into what Things writes (`Writes.kt`). `ThingsCloud` ties them together
-- `sync/`: `SyncEngine` (the queue and the round trip), `Overlay` (account + queued changes → what's shown; pure), `Sync` (when it runs), `Lists` (Things' lists, project sections, labels), `Reorder` (moving to-dos and headings)
-- `notify/`: the home screen's \* and reminders (`Notices`, with the planning in `Reminders.kt`), and the entry point alerts arrive through
-- `storage/`: versioned JSON files (the queue, the last state) and the Keystore-sealed account
-- `screens/`: one file per screen, plus shared rows and pickers
+## Code
+
+The tool is the `:tool` module, in `tool/src/main/kotlin/com/trentcowden/things/`. The rest of the repo is upstream light-sdk.
+
+- `cloud/`: Things Cloud client, history replay, and the writes for each change
+- `model/`: the account's data and the `Change`s made on the phone
+- `sync/`: the queue, the overlay of queued changes, Things' lists and reordering
+- `notify/`: reminders and the home screen `*`
+- `storage/`: versioned JSON files and the encrypted account
+- `screens/`: one file per screen
 
 ## Building
 
-Needs JDK 17 and 21 and the Android SDK (API 36). This repo is a fork of light-sdk; the tool is the `:tool` module.
+Needs JDK 17 and 21 and the Android SDK (API 36).
 
 ```bash
 ./gradlew :tool:assembleDebug -DlightSdk.toolOnly=true      # build
-./gradlew :tool:testDebugUnitTest -DlightSdk.toolOnly=true  # tests
+./gradlew :tool:testDebugUnitTest -DlightSdk.toolOnly=true  # test
 adb install -r tool/build/outputs/apk/debug/tool-debug.apk   # sideload
 ```
 
@@ -68,4 +67,4 @@ For the LightOS emulator, switch `serverPackage` in `tool/lighttool.toml` and bu
 
 ## Credits
 
-Unofficial, not affiliated with Cultured Code or The Light Phone, Inc. Things and Things Cloud are Cultured Code's. The Light SDK's original README is [here](https://github.com/lightphone/light-sdk#readme).
+Not affiliated with Cultured Code or The Light Phone, Inc. Things and Things Cloud belong to Cultured Code. The light-sdk's original README is [here](https://github.com/lightphone/light-sdk#readme).

@@ -93,7 +93,8 @@ class SyncEngine(
     /**
      * Edits [item]: any of [title], [notes] ("" clears them), [whenValue] (today | tomorrow |
      * evening | anytime | someday | YYYY-MM-DD), [deadline] (YYYY-MM-DD, or "" to remove it),
-     * [moveTo] (a project or area, or [Change.INBOX] as its uuid), [tags] (uuids). Null = unchanged.
+     * [moveTo] (a project or area, or [Change.INBOX] as its uuid), [tags] (uuids), [reminder]
+     * (seconds after midnight on its start date, or [Change.NO_REMINDER]). Null = unchanged.
      */
     fun update(
         item: TodoItem,
@@ -103,9 +104,10 @@ class SyncEngine(
         deadline: String? = null,
         moveTo: ListRef? = null,
         tags: List<String>? = null,
+        reminder: Int? = null,
     ) {
         val newTitle = title?.trim()?.takeIf { it.isNotEmpty() }?.take(500) // a title can't be cleared
-        val edit = Change.Edit(item.key, newTitle, notes, whenValue, deadline, moveTo?.uuid, moveTo?.title, tags)
+        val edit = Change.Edit(item.key, newTitle, notes, whenValue, deadline, moveTo?.uuid, moveTo?.title, tags, reminder)
         if (item.task.repeating || edit == Change.Edit(item.key)) return
         queue(edit)
     }

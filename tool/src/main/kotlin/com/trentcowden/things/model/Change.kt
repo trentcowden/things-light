@@ -30,7 +30,8 @@ sealed interface Change {
     /**
      * Any of: [title]; [notes] ("" clears them); [whenValue] (today | tomorrow | evening |
      * anytime | someday | YYYY-MM-DD); [deadline] (YYYY-MM-DD, "" removes it); [moveTo] (a
-     * project or area, or [INBOX]), titled [moveToTitle]; [tags] (uuids, replacing its tags).
+     * project or area, or [INBOX]), titled [moveToTitle]; [tags] (uuids, replacing its tags);
+     * [reminder] (seconds after midnight on its start date, or [NO_REMINDER] to remove it).
      * Null leaves that unchanged.
      */
     @Serializable @SerialName("edit")
@@ -43,6 +44,7 @@ sealed interface Change {
         val moveTo: String? = null,
         val moveToTitle: String? = null,
         val tags: List<String>? = null,
+        val reminder: Int? = null,
     ) : Change
 
     /** To Things' Trash. */
@@ -100,6 +102,9 @@ sealed interface Change {
     companion object {
         /** [Edit.moveTo] for the Inbox. */
         const val INBOX = "inbox"
+
+        /** [Edit.reminder] that removes it. */
+        const val NO_REMINDER = -1
     }
 }
 

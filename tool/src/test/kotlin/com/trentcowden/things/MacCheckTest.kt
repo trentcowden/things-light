@@ -94,6 +94,11 @@ class MacCheckTest {
     private fun macTags(task: String): Set<String> =
         query("select TMTag.title as title from TMTaskTag join TMTag on TMTag.uuid = TMTaskTag.tags where TMTaskTag.tasks = ?", task).mapNotNull { it.str("title") }.toSet()
 
+    /** [task]'s reminder in Things for Mac, as seconds after midnight (it packs hour << 26 | minute << 20), or null. */
+    private fun macReminder(task: String): Int? =
+        query("select reminderTime from TMTask where uuid = ?", task).firstOrNull()?.num("reminderTime")?.toInt()
+            ?.let { (it shr 26) * 3600 + ((it shr 20) and 0x3F) * 60 }
+
     private fun macTagExists(tag: String) = query("select uuid from TMTag where uuid = ?", tag).isNotEmpty()
 
     /** Things for Mac packs a day as year << 16 | month << 12 | day << 7. */
@@ -190,12 +195,14 @@ class MacCheckTest {
                 ),
             )
 
-            // 3. Move and reschedule: A to the project, months out, no deadline; B into This Evening; reorder A.
+            // 3. Move and reschedule: A to the project, months out, no deadline, with a reminder (then without, then another); B into This Evening; reorder A.
             val later = today.plusDays(45)
             send(Change.Edit(a, whenValue = later.toString(), deadline = "", moveTo = project.uuid))
             send(Change.Reorder(mapOf(b to -100_000), Ordering.TODAY, b, MoveTarget.EVENING))
             send(Change.Reorder(mapOf(a to 123_457), Ordering.LIST))
             send(Change.RenameTag(tag, "things-light test tag renamed"))
+            // Months out, so it can't go off during the check.
+            send(Change.Edit(a, reminder = 9 * 3600 + 5 * 60))
             awaitMac(
                 "move",
                 mapOf(
@@ -204,10 +211,14 @@ class MacCheckTest {
                     "A reordered" to { mac(a)?.index == 123_457 },
                     "B in This Evening" to { mac(b)?.evening == true },
                     "the tag renamed" to { macTags(a) == setOf("things-light test tag renamed") },
+                    "A's reminder at 9:05 AM" to { macReminder(a) == 9 * 3600 + 5 * 60 },
                 ),
             )
+            send(Change.Edit(a, reminder = Change.NO_REMINDER))
+            awaitMac("remove reminder", mapOf("A's reminder removed, its date kept" to { macReminder(a) == null && mac(a)?.startDate == later }))
+            send(Change.Edit(a, reminder = 10 * 3600))
 
-            // 4. Delete the heading (B goes to the heading above, or out from under any); A to the area, then the Inbox.
+            // 4. Delete the heading (B goes to the heading above, or out from under any); A to the area, then the Inbox (which drops its date and reminder).
             val above = snapshot().headings.filter { it.project == project.uuid && it.uuid != heading && it.index < top }.maxByOrNull { it.index }
             send(Change.DeleteHeading(heading))
             send(Change.Edit(a, moveTo = area.uuid))
@@ -218,13 +229,20 @@ class MacCheckTest {
                     "the heading gone" to { mac(heading) == null },
                     "B moved up" to { mac(b)?.let { if (above != null) it.heading == above.uuid else it.heading == null && it.project == project.uuid } == true },
                     "A in the area" to { mac(a)?.let { it.area == area.uuid && it.project == null } == true },
+                    "A's reminder at 10 AM" to { macReminder(a) == 10 * 3600 },
                     "the tag gone, and off A" to { !macTagExists(tag) && macTags(a).isEmpty() },
                 ),
             )
             leftTag = null
             leftHeading = null
             send(Change.Edit(a, moveTo = Change.INBOX))
-            awaitMac("to the Inbox", mapOf("A in the Inbox, unscheduled" to { mac(a)?.let { it.start == 0 && it.startDate == null && it.area == null } == true }))
+            awaitMac(
+                "to the Inbox",
+                mapOf(
+                    "A in the Inbox, unscheduled" to { mac(a)?.let { it.start == 0 && it.startDate == null && it.area == null } == true },
+                    "A's reminder gone with its date" to { macReminder(a) == null },
+                ),
+            )
 
             // 5. Delete A (to the Trash); complete B.
             send(Change.Trash(a))

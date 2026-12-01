@@ -207,6 +207,11 @@ class RealCloudTest {
                 assertEquals("upcoming", it.list)
                 assertEquals(LocalDate.now().plusDays(9).toString(), it.startDate)
             }
+            // A reminder (days out, so it can't go off), then none: removed before it's rescheduled to today below.
+            send(Change.Edit(id, reminder = 9 * 3600 + 5 * 60))
+            assertEquals(9 * 3600 + 5 * 60, task().reminder)
+            send(Change.Edit(id, reminder = Change.NO_REMINDER))
+            assertNull(task().reminder)
             val due = LocalDate.now().plusDays(12).toString()
             send(Change.Edit(id, deadline = due))
             assertEquals(due, task().deadline)
