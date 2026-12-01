@@ -1,16 +1,8 @@
 # Things for Light Phone
 
-An unofficial [Things](https://culturedcode.com/things/) client for the Light Phone III, built on the [light-sdk](https://github.com/lightphone/light-sdk).
+An unofficial [Things](https://culturedcode.com/things/) client for the Light Phone III. Built with the [Light SDK](https://github.com/lightphone/light-sdk).
 
 It syncs with Things Cloud directly, so changes show up on your Mac and iPhone within moments. Things Cloud has no public API. This uses the same protocol Things does and writes each change the way Things would.
-
-<p>
-  <img src="screenshots/lists.png" width="160" alt="Things' lists">
-  <img src="screenshots/project.png" width="160" alt="A project with headings">
-  <img src="screenshots/todo.png" width="160" alt="A to-do with notes and a checklist">
-  <img src="screenshots/todo-lower.png" width="160" alt="A to-do's When, Reminder and Deadline">
-  <img src="screenshots/when.png" width="160" alt="Choosing When">
-</p>
 
 ## Features
 
@@ -25,6 +17,22 @@ It syncs with Things Cloud directly, so changes show up on your Mac and iPhone w
 - Works offline. Changes made without signal are sent once it's back. Anything Things rejects is listed under **Problems**.
 - Repeating to-dos are read-only until they come up, because completing the repeat itself would end it.
 - Settings has your tags and which list the tool opens to.
+
+## Screenshots
+
+<img src="screenshots/1-lists.png" width="240" alt="Inbox, Today, Upcoming, Anytime and Someday" /> <img src="screenshots/2-project.png" width="240" alt="A project with headings" /> <img src="screenshots/3-todo.png" width="240" alt="A to-do with notes and a checklist" /> <img src="screenshots/4-reminder.png" width="240" alt="A to-do's When, Reminder and Deadline" />
+
+## Installing
+
+Side-load only for now. Things isn't in Light's Tool Library yet.
+
+Turn on USB debugging in Android's own settings (**Developer options → USB debugging**), not LightOS's. Then download the APK from [Releases](../../releases) and either drop it on [Light Phone Manager](https://github.com/greghare/light-phone-manager), or run:
+
+```sh
+adb install -r things-*.apk
+```
+
+To update, install the new APK the same way. No need to uninstall first. Uninstalling deletes your sign-in and any changes that haven't synced yet.
 
 ## Setup
 
@@ -42,17 +50,22 @@ Changes made on the phone go into a saved queue and show right away. Each sync s
 
 It syncs when you open the tool, when you come back to it, after each change, and once a minute while it's on screen. It never syncs in the background.
 
-## Testing
+## Development
 
-- **Unit tests**: history replay, the shape of every write, the overlay, the sync engine against a fake Things Cloud, lists, reordering, storage and migrations.
-- **`RealCloudTest`**: checks a real account's history is still in a format the tool understands. Put credentials in `.env` (see `.env.example`). With `THINGS_CLOUD_WRITE_TESTS=true` it also makes every kind of change and checks the result.
-- **`MacCheckTest`** (`./gradlew :tool:testDebugUnitTest -PmacCheck`): makes every kind of change and waits for Things for Mac, on the same account, to show each one. Takes 5 to 25 minutes.
+The tool is the `:tool` module, in `tool/src/main/kotlin/com/trentcowden/things/`. Everything else is the upstream Light SDK. Leave it alone.
 
-The real-world tests only touch items titled "things-light test (safe to delete)" and clean up after themselves.
+Needs JDK 17 and 21 and the Android SDK (API 36).
 
-## Code
+```bash
+./gradlew :tool:assembleDebug -DlightSdk.toolOnly=true      # build
+./gradlew :tool:testDebugUnitTest -DlightSdk.toolOnly=true  # test
+./gradlew :tool:assembleRelease -DlightSdk.toolOnly=true    # release APK
+adb install -r tool/build/outputs/apk/debug/tool-debug.apk   # sideload
+```
 
-The tool is the `:tool` module, in `tool/src/main/kotlin/com/trentcowden/things/`. The rest of the repo is upstream light-sdk.
+For the LightOS emulator, switch `serverPackage` in `tool/lighttool.toml` and build with `-DlightSdk.allowAltServerPackage=true`.
+
+### Code
 
 - `cloud/`: Things Cloud client, history replay, and the writes for each change
 - `model/`: the account's data and the `Change`s made on the phone
@@ -61,17 +74,13 @@ The tool is the `:tool` module, in `tool/src/main/kotlin/com/trentcowden/things/
 - `storage/`: versioned JSON files and the encrypted account
 - `screens/`: one file per screen
 
-## Building
+### Testing
 
-Needs JDK 17 and 21 and the Android SDK (API 36).
+- **Unit tests**: history replay, the shape of every write, the overlay, the sync engine against a fake Things Cloud, lists, reordering, storage and migrations.
+- **`RealCloudTest`**: checks a real account's history is still in a format the tool understands. Put credentials in `.env` (see `.env.example`). With `THINGS_CLOUD_WRITE_TESTS=true` it also makes every kind of change and checks the result.
+- **`MacCheckTest`** (`./gradlew :tool:testDebugUnitTest -PmacCheck`): makes every kind of change and waits for Things for Mac, on the same account, to show each one. Takes 5 to 25 minutes.
 
-```bash
-./gradlew :tool:assembleDebug -DlightSdk.toolOnly=true      # build
-./gradlew :tool:testDebugUnitTest -DlightSdk.toolOnly=true  # test
-adb install -r tool/build/outputs/apk/debug/tool-debug.apk   # sideload
-```
-
-For the LightOS emulator, switch `serverPackage` in `tool/lighttool.toml` and build with `-DlightSdk.allowAltServerPackage=true`.
+The real-world tests only touch items titled "things-light test (safe to delete)" and clean up after themselves.
 
 ## Credits
 
