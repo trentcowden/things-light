@@ -20,6 +20,11 @@ import com.trentcowden.things.notify.dueReminders
 import com.trentcowden.things.notify.plannedReminders
 import com.trentcowden.things.notify.reconcileReminders
 import com.trentcowden.things.notify.todayHasTodos
+import com.trentcowden.things.notify.todayStarChoices
+import com.trentcowden.things.notify.todayStarLabel
+import com.trentcowden.things.notify.todayStarLists
+import com.trentcowden.things.model.Area
+import com.trentcowden.things.model.Project
 import com.trentcowden.things.screens.reminderLabel
 import com.trentcowden.things.sync.TodoItem
 import kotlinx.serialization.json.Json
@@ -148,6 +153,38 @@ class RemindersTest {
         assertTrue(todayHasTodos(listOf(item("a"))))
         assertFalse(todayHasTodos(listOf(item("a", done = true), item("b", list = "upcoming"))))
         assertFalse(todayHasTodos(emptyList()))
+    }
+
+    @Test
+    fun `only picked projects and areas show the star`() {
+        fun todo(uuid: String, project: String? = null, area: String? = null, list: String = "today") =
+            TodoItem(uuid, Task(uuid = uuid, list = list, project = project, area = area))
+        val projectAreas = mapOf("pWork" to "aWork", "pHome" to "aPersonal", "pLoose" to null)
+        val work = listOf(todo("1", project = "pWork"), todo("2", area = "aWork"), todo("3"))
+        assertTrue(todayHasTodos(work), "nothing picked: everything counts")
+        assertFalse(todayHasTodos(work, setOf("aPersonal"), projectAreas), "work and loose to-dos don't count")
+        assertTrue(todayHasTodos(work + todo("4", project = "pHome"), setOf("aPersonal"), projectAreas), "a project in a picked area")
+        assertTrue(todayHasTodos(work + todo("5", area = "aPersonal"), setOf("aPersonal"), projectAreas), "a to-do right in a picked area")
+        assertTrue(todayHasTodos(listOf(todo("6", project = "pLoose")), setOf("pLoose"), projectAreas), "a picked project")
+        assertFalse(todayHasTodos(listOf(todo("7", project = "pHome", list = "anytime")), setOf("aPersonal"), projectAreas), "not in Today")
+    }
+
+    @Test
+    fun `the star's choices follow the sidebar, and the label names what's picked`() {
+        val snapshot = Snapshot(
+            projects = listOf(Project("pHome", "Home", area = "aPersonal"), Project("pLoose", " Loose "), Project("pWork", "Q4", area = "aWork")),
+            areas = listOf(Area("aWork", "Work"), Area("aPersonal", "Personal"), Area("aEmpty", "Empty")),
+        )
+        assertEquals(
+            listOf("Loose", "Work", "Q4", "Personal", "Home", "Empty"),
+            todayStarChoices(snapshot).map { it.title },
+        )
+        assertEquals(listOf(false, true, false, true, false, true), todayStarChoices(snapshot).map { it.isArea })
+        assertEquals("All projects and areas", todayStarLabel(snapshot, emptySet()))
+        assertEquals("Work, Home", todayStarLabel(snapshot, setOf("pHome", "aWork", "gone")))
+        assertEquals("All projects and areas", todayStarLabel(snapshot, setOf("gone")), "nothing picked is left: all count again")
+        assertEquals(setOf("aWork"), todayStarLists(snapshot, setOf("aWork", "gone")))
+        assertEquals(emptySet(), todayStarLists(snapshot, setOf("gone")))
     }
 
     @Test

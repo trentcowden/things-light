@@ -16,6 +16,10 @@ private data class StoredConfig(
     val sealedHistoryKey: String? = null,
     /** Project the tool opens to; null = the default (see homeProject). */
     val homeProject: String? = null,
+    /** Show the home screen's * while Today has to-dos. */
+    val todayStar: Boolean = true,
+    /** Projects and areas whose Today to-dos show the *; empty = all. */
+    val todayStarLists: List<String> = emptyList(),
 )
 
 /**
@@ -33,6 +37,8 @@ object ConfigStore {
     private var passwordValue: String? = null
     private var historyKeyValue: String? = null
     private var homeProjectValue: String? = null
+    private var todayStarValue: Boolean = true
+    private var todayStarListsValue: Set<String> = emptySet()
     private val _accountVersion = MutableStateFlow(0)
 
     /** Bumped when the email or password changes, so screens showing sign-in state redraw. */
@@ -51,6 +57,8 @@ object ConfigStore {
         passwordValue = stored?.sealedPassword?.let { cipher?.open(it) }
         historyKeyValue = stored?.sealedHistoryKey?.let { cipher?.open(it) }
         homeProjectValue = stored?.homeProject
+        todayStarValue = stored?.todayStar ?: true
+        todayStarListsValue = stored?.todayStarLists.orEmpty().toSet()
         loaded = true
     }
 
@@ -59,6 +67,24 @@ object ConfigStore {
     fun setHomeProject(uuid: String?) = synchronized(this) {
         load()
         homeProjectValue = uuid
+        persist()
+    }
+
+    /** Whether the home screen shows the * while Today has to-dos. */
+    val todayStar: Boolean get() = synchronized(this) { load(); todayStarValue }
+
+    fun setTodayStar(on: Boolean) = synchronized(this) {
+        load()
+        todayStarValue = on
+        persist()
+    }
+
+    /** Projects and areas whose Today to-dos show the *; empty = all of them. */
+    val todayStarLists: Set<String> get() = synchronized(this) { load(); todayStarListsValue }
+
+    fun setTodayStarLists(uuids: Set<String>) = synchronized(this) {
+        load()
+        todayStarListsValue = uuids
         persist()
     }
 
@@ -106,6 +132,8 @@ object ConfigStore {
                 sealedPassword = passwordValue?.let { cipher?.seal(it) },
                 sealedHistoryKey = historyKeyValue?.let { cipher?.seal(it) },
                 homeProject = homeProjectValue,
+                todayStar = todayStarValue,
+                todayStarLists = todayStarListsValue.toList(),
             ),
         )
     }
@@ -119,5 +147,7 @@ object ConfigStore {
         passwordValue = null
         historyKeyValue = null
         homeProjectValue = null
+        todayStarValue = true
+        todayStarListsValue = emptySet()
     }
 }

@@ -3,6 +3,7 @@ package com.trentcowden.things.notify
 import android.annotation.SuppressLint
 import com.thelightphone.sdk.LightAlert
 import com.thelightphone.sdk.LightNotifications
+import com.trentcowden.things.storage.ConfigStore
 import com.trentcowden.things.storage.VersionedJsonFile
 import com.trentcowden.things.sync.SyncView
 import kotlinx.coroutines.CoroutineScope
@@ -19,7 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * What the tool shows outside itself, kept in step with what it shows inside:
  * - the home screen's * next to the tool, while Today has to-dos (a notification, posted when
- *   Today fills and cancelled when it empties);
+ *   Today fills and cancelled when it empties); it can be turned off, or limited to some
+ *   projects and areas, in Settings;
  * - each to-do's Things reminder, as a Light alert, which brings the tool forward at that time
  *   and shows the reminder ([due]) until it's dismissed.
  *
@@ -76,6 +78,11 @@ object Notices {
         arrivals.value++
     }
 
+    /** A setting for the * changed: show or clear it to match. */
+    fun refresh() {
+        arrivals.value++
+    }
+
     /** The user has seen reminder [id]: clear it, so LightOS stops bringing the tool back. */
     fun dismiss(id: String) {
         alerts.remove(id)?.dismiss()
@@ -88,7 +95,10 @@ object Notices {
         // No account state (not signed in yet, or it just changed): nothing to go on.
         if (v.cached == null) return
         val items = v.overlaid.items
-        showBadge(todayHasTodos(items))
+        val snapshot = v.cached.snapshot
+        val counted = todayStarLists(snapshot, ConfigStore.todayStarLists)
+        val projectAreas = snapshot.projects.associate { it.uuid to it.area }
+        showBadge(ConfigStore.todayStar && todayHasTodos(items, counted, projectAreas))
 
         val now = System.currentTimeMillis()
         val plan = reconcileReminders(

@@ -13,7 +13,7 @@ It syncs with Things Cloud directly, so changes show up on your Mac and iPhone w
 - New to-dos go into the project you're in, into Today if you're in Today, and otherwise into the Inbox.
 - **EDIT** reorders to-dos and headings and lets you add, rename or delete headings.
 - Reminders wake the phone and show the to-do until you press **OK**. They work without signal and without the tool open. Reminders you set here go to your other devices too.
-- A `*` next to Things on the home screen while Today has to-dos.
+- A `*` next to Things on the home screen while Today has to-dos. In **Settings** you can turn it off, or count only some projects and areas.
 - Works offline. Changes made without signal are sent once it's back. Anything Things rejects is listed under **Problems**.
 - Repeating to-dos are read-only until they come up, because completing the repeat itself would end it.
 - Settings has your tags and which list the tool opens to.

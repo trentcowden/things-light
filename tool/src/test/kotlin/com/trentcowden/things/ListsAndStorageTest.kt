@@ -213,6 +213,16 @@ class StorageTest {
         assertEquals("P1", ConfigStore.homeProject)
         assertEquals("history-key-123", ConfigStore.account!!.historyKey, "setting the home project keeps the account")
 
+        assertTrue(ConfigStore.todayStar, "the star is on by default")
+        assertEquals(emptySet(), ConfigStore.todayStarLists)
+        ConfigStore.setTodayStar(false)
+        ConfigStore.setTodayStarLists(setOf("aPersonal", "P2"))
+        ConfigStore.resetForTest()
+        ConfigStore.init(dir, FakeCipher)
+        assertFalse(ConfigStore.todayStar)
+        assertEquals(setOf("aPersonal", "P2"), ConfigStore.todayStarLists)
+        assertEquals("P1", ConfigStore.homeProject)
+
         ConfigStore.setPassword("new")
         assertNull(ConfigStore.account!!.historyKey, "a new password signs in again")
         ConfigStore.setHistoryKey("k2")

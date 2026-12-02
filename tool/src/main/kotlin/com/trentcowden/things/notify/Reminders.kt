@@ -1,5 +1,6 @@
 package com.trentcowden.things.notify
 
+import com.trentcowden.things.model.Snapshot
 import com.trentcowden.things.sync.TodoItem
 import kotlinx.serialization.Serializable
 import java.time.Instant
@@ -81,5 +82,49 @@ fun reconcileReminders(
 fun dueReminders(recorded: Map<String, Reminder>, armed: Set<String>, now: Long): List<Reminder> =
     recorded.values.filter { it.at <= now && it.id in armed }.sortedBy { it.at }
 
-/** Whether Today has a to-do to show (one completed here doesn't count): when the home screen shows the tool's *. */
-fun todayHasTodos(items: List<TodoItem>): Boolean = items.any { !it.done && it.task.list == "today" }
+/**
+ * Whether Today has a to-do to show (one completed here doesn't count): when the home screen shows the tool's *.
+ * [counted]: the projects and areas whose to-dos count (set in Settings); empty, all do. A to-do counts
+ * if it's in a counted project or area, or in a project in a counted area ([projectAreas]: project → area).
+ */
+fun todayHasTodos(
+    items: List<TodoItem>,
+    counted: Set<String> = emptySet(),
+    projectAreas: Map<String, String?> = emptyMap(),
+): Boolean = items.any { item ->
+    val t = item.task
+    !item.done && t.list == "today" &&
+        (counted.isEmpty() || t.project in counted || t.area in counted || t.project?.let { projectAreas[it] } in counted)
+}
+
+/** A project or area that can count toward the home screen's * (Settings → Counts for *). */
+data class StarChoice(val uuid: String, val title: String, val isArea: Boolean, val inArea: Boolean)
+
+/** Projects and areas as in Things' sidebar: projects in no area first, then each area, its projects under it. */
+fun todayStarChoices(snapshot: Snapshot): List<StarChoice> {
+    fun title(t: String) = t.trim().ifEmpty { "Untitled" }
+    val areaIds = snapshot.areas.mapTo(HashSet()) { it.uuid }
+    val byArea = snapshot.projects.groupBy { p -> p.area?.takeIf { it in areaIds } }
+    return byArea[null].orEmpty().map { StarChoice(it.uuid, title(it.title), isArea = false, inArea = false) } +
+        snapshot.areas.flatMap { a ->
+            listOf(StarChoice(a.uuid, title(a.title), isArea = true, inArea = false)) +
+                byArea[a.uuid].orEmpty().map { StarChoice(it.uuid, title(it.title), isArea = false, inArea = true) }
+        }
+}
+
+/**
+ * The picked projects and areas ([counted]) still in Things. Ones deleted or completed there are
+ * dropped; if none are left, the result is empty, so every to-do counts again.
+ */
+fun todayStarLists(snapshot: Snapshot, counted: Set<String>): Set<String> {
+    if (counted.isEmpty()) return counted
+    val ids = snapshot.projects.mapTo(HashSet()) { it.uuid } + snapshot.areas.map { it.uuid }
+    return counted.filterTo(HashSet()) { it in ids }
+}
+
+/** What Settings shows for Counts for *: "All", or the picked projects and areas still in Things, in sidebar order. */
+fun todayStarLabel(snapshot: Snapshot, counted: Set<String>): String {
+    val live = todayStarLists(snapshot, counted)
+    if (live.isEmpty()) return "All projects and areas"
+    return todayStarChoices(snapshot).filter { it.uuid in live }.joinToString(", ") { it.title }
+}
